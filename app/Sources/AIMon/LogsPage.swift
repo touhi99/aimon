@@ -103,7 +103,7 @@ struct LogsPage: View {
                 HStack(spacing: 6) {
                     if s.down {
                         Pill(text: "stopped", tint: .hRose, icon: "exclamationmark.triangle.fill")
-                    } else if s.status != 0 {
+                    } else if s.pid == nil && s.status != 0 {
                         Pill(text: "exit \(s.status)", tint: .hRose, icon: "exclamationmark.triangle.fill")
                     }
                     if s.errors > 0 {

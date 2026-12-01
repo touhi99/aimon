@@ -72,9 +72,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private var stopped: [String] { store.projects?.projects.flatMap { $0.down } ?? [] }
-    private var stoppedNote: String { stopped.isEmpty ? "" : "\nStopped: " + stopped.joined(separator: ", ") }
+    private var urgentSecurity: [String] { store.projects?.projects.filter { $0.security?.urgent == true }.map(\.name) ?? [] }
+    private var stoppedNote: String {
+        (stopped.isEmpty ? "" : "\nStopped: " + stopped.joined(separator: ", "))
+            + (urgentSecurity.isEmpty ? "" : "\nSecurity, act now: " + urgentSecurity.joined(separator: ", "))
+    }
     private func markStopped(_ t: NSMutableAttributedString, _ font: NSFont) {
         if !stopped.isEmpty { t.append(NSAttributedString(string: "  ●", attributes: [.font: font, .foregroundColor: NSColor.systemRed])) }
+        if !urgentSecurity.isEmpty { t.append(NSAttributedString(string: "  !", attributes: [.font: NSFont.systemFont(ofSize: font.pointSize, weight: .heavy), .foregroundColor: NSColor.systemRed])) }
     }
 
     func openWindow(_ page: Int, project: String? = nil) {

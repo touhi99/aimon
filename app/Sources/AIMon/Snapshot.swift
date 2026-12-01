@@ -57,7 +57,7 @@ struct LogService: Codable, Identifiable {
     var loaded: Bool; var pid: Int?; var status: Int; var down: Bool
     var size: Int; var modified: Int?; var errors: Int; var last_error: Int?; var tracked: Int?; var lines: [LogLine]
     var id: String { label }
-    var failing: Bool { down || status != 0 }
+    var failing: Bool { down || (pid == nil && status != 0) }
     var name: String { label.split(separator: ".").dropFirst().joined(separator: ".") }
 }
 struct LogLine: Codable {
@@ -95,7 +95,6 @@ struct TraceData: Codable {
     var tools_24h: Int; var errors_24h: Int
     var top_24h: [TraceTool]
     var kinds_24h: [String: Int]
-    var recent_fails: [TraceFail]
     var daily: [TraceDay]?
 }
 struct TraceDay: Codable, Identifiable {
@@ -124,12 +123,16 @@ struct SecItem: Codable, Identifiable {
     var package: String; var version: String; var id: String; var summary: String
     var short: String { "\(package) \(version) · \(id)" }
 }
-struct Sec: Codable { var secrets: Int; var advisories: Int; var items: [SecItem]?; var checked: String? }
+struct Sec: Codable {
+    var secrets: Int; var advisories: Int; var items: [SecItem]?; var checked: String?
+    var malware: [SecItem] { (items ?? []).filter { $0.id.hasPrefix("MAL-") } }
+    var urgent: Bool { secrets > 0 || !malware.isEmpty }
+}
 struct ProjData: Codable { var root: String?; var projects: [ProjRow] }
 struct UseRow: Codable, Identifiable {
     var name: String; var path: String; var apps: [String]
-    var days7: Int; var days28: Int; var uses7: Int; var uses28: Int; var secs7: Int; var secs28: Int; var last: Int?
-    var commits7: Int; var commits28: Int; var status: String
+    var days28: Int; var uses7: Int; var uses28: Int; var secs7: Int; var secs28: Int; var last: Int?
+    var commits28: Int; var status: String
     var weeks: [Int]; var week_secs: [Int]; var days: [String]; var counts: [Int]; var day_secs: [Int]
     var id: String { path }
 }

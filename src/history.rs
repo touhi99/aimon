@@ -19,12 +19,12 @@ fn slot(day: &str, today: NaiveDate, len: usize) -> Option<usize> {
 }
 
 fn day_ts(len: usize, k: usize) -> i64 {
-    crate::day_start(i64::try_from(len - 1 - k).unwrap_or(0))
+    crate::spend::day_start(i64::try_from(len - 1 - k).unwrap_or(0))
 }
 
 pub fn fails(c: &Connection, days: i64) {
     let (days, len, today) = window(days);
-    let from = crate::day_start(days - 1);
+    let from = crate::spend::day_start(days - 1);
     let mut out = vec![[0i64; 4]; len];
     let mut st = c
         .prepare(
@@ -53,7 +53,7 @@ pub fn fails(c: &Connection, days: i64) {
         .flatten()
     {
         if let Some(i) = slot(&day, today, len) {
-            let k = match crate::fail_kind(&msg) {
+            let k = match crate::scan::fail_kind(&msg) {
                 "exit" => 1,
                 "blocked" => 2,
                 _ => 3,
@@ -70,8 +70,8 @@ pub fn fails(c: &Connection, days: i64) {
 }
 
 pub fn sessions(c: &Connection, day: i64) {
-    let aliases = crate::load_aliases();
-    let list = crate::sessions_in(c, &aliases, day, day + 86400);
+    let aliases = crate::scan::load_aliases();
+    let list = crate::trace::sessions_in(c, &aliases, day, day + 86400);
     println!("{}", json!({ "sessions": list }));
 }
 
@@ -114,14 +114,14 @@ pub fn net_days(c: &Connection, days: i64) {
         json!({
             "first": first,
             "daily": daily.iter().enumerate().map(|(k, d)| json!({"day": day_ts(len, k), "in": d.0, "out": d.1})).collect::<Vec<_>>(),
-            "procs": top.iter().take(12).map(|(n, (i, o))| json!({"name": n, "in": i, "out": o, "ai": crate::is_ai_proc(n)})).collect::<Vec<_>>(),
+            "procs": top.iter().take(12).map(|(n, (i, o))| json!({"name": n, "in": i, "out": o, "ai": crate::net::is_ai_proc(n)})).collect::<Vec<_>>(),
         })
     );
 }
 
 pub fn commits(path: &str) {
     let mut by_day: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
-    for d in crate::out_of(
+    for d in crate::shell::out_of(
         "git",
         &[
             "-C",

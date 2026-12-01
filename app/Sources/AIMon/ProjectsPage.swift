@@ -54,7 +54,13 @@ struct ProjectsPage: View {
             ("Parked and other", all.filter { $0.state != "moving" && $0.state != "built" }),
         ]
         VStack(alignment: .leading, spacing: 26) {
-            if all.isEmpty {
+            if all.isEmpty, let p = store.projects, p.root == nil {
+                VStack(spacing: 8) {
+                    Text("No projects folder set").font(.system(size: 15, weight: .semibold))
+                    (Text("Run ") + Text("aimon config workspace ~/code").font(.system(size: 12.5, design: .monospaced)) + Text(" with the folder that holds the git repositories, or install Backtrail."))
+                        .font(.system(size: 13)).foregroundStyle(Color.hMut).multilineTextAlignment(.center).textSelection(.enabled)
+                }.frame(maxWidth: .infinity, minHeight: 120)
+            } else if all.isEmpty {
                 Text("Reading projects…").font(.system(size: 14)).foregroundStyle(Color.hMut).frame(maxWidth: .infinity, minHeight: 120)
             }
             ForEach(groups.filter { !$0.1.isEmpty }, id: \.0) { g in

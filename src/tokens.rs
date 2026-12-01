@@ -14,7 +14,7 @@ pub fn daily(c: &Connection, days: i64) -> Vec<i64> {
         )
         .expect("prepare query");
     let rows = st
-        .query_map([crate::day_start(days - 1)], |r| {
+        .query_map([crate::spend::day_start(days - 1)], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
         })
         .expect("run query");

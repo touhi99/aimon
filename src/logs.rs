@@ -20,7 +20,7 @@ struct Mark {
 }
 
 fn log_dir() -> PathBuf {
-    crate::home().join("Library/Logs/dev")
+    crate::db::home().join("Library/Logs/dev")
 }
 
 fn rotate(path: &Path) {
@@ -162,7 +162,7 @@ fn is_error(line: &str) -> bool {
 }
 
 fn launchd_state() -> HashMap<String, (Option<i64>, i64)> {
-    crate::out_of("launchctl", &["list"])
+    crate::shell::out_of("launchctl", &["list"])
         .lines()
         .skip(1)
         .filter_map(|l| {
@@ -175,12 +175,12 @@ fn launchd_state() -> HashMap<String, (Option<i64>, i64)> {
 }
 
 pub fn report() {
-    let c = crate::open_db();
+    let c = crate::db::open_db();
     let now = Local::now().timestamp();
-    let (_, repos) = crate::workspace_repos();
+    let (_, repos) = crate::repos::workspace_repos();
     let state = launchd_state();
     let mut out: Vec<Value> = vec![];
-    let Ok(rd) = fs::read_dir(crate::home().join("Library/LaunchAgents")) else {
+    let Ok(rd) = fs::read_dir(crate::db::home().join("Library/LaunchAgents")) else {
         println!("{}", json!({ "dir": log_dir(), "services": out }));
         return;
     };
@@ -188,7 +188,7 @@ pub fn report() {
         if e.path().extension().is_none_or(|x| x != "plist") {
             continue;
         }
-        let Ok(d) = serde_json::from_str::<Value>(&crate::out_of(
+        let Ok(d) = serde_json::from_str::<Value>(&crate::shell::out_of(
             "plutil",
             &["-convert", "json", "-o", "-", &e.path().to_string_lossy()],
         )) else {
@@ -256,7 +256,7 @@ pub fn report() {
     }
     out.sort_by_key(|s| {
         (
-            s["down"] != true && s["status"] == 0,
+            s["down"] != true && (s["pid"] != Value::Null || s["status"] == 0),
             s["label"].as_str().unwrap_or("").to_string(),
         )
     });

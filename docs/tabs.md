@@ -16,11 +16,12 @@ The plan ring, API spend this month, tokens in 7 days and failed tool calls in 2
 
 ![The Projects page](projects-dark.png)
 
-Every repository of a Backtrail thread that is not dropped, plus every other git repository at the top of the workspace, grouped as in development, built, and parked and other. A card shows the repository's commit days in the last 28 as a strip (orange below 5 days), its running service and port, push state, time in its app in the last 7 days and a shield for a security finding. A click opens one panel under the group: commit days, a year of commit days from git, time in its app, services, git state, stopped agents, the security finding and a year of days in its app.
+Every repository of a Backtrail thread that is not dropped, plus every other git repository at the top of the workspace. Without Backtrail, the workspace is the folder set with `aimon config workspace <folder>` and every git repository at its top level is listed. Repositories are grouped as in development, built, and parked and other. A card shows the repository's commit days in the last 28 as a strip (orange below 5 days), its running service and port, push state, time in its app in the last 7 days and a shield for a security finding. A click opens one panel under the group: commit days, a year of commit days from git, time in its app, services, git state, stopped agents, the security finding and a year of days in its app.
 
 Data sources:
 
 - `config.json` and `backtrail.db` (read-only) in `~/Library/Application Support/Backtrail`. The `repos` map gives each repository's folder and thread; the thread state comes from the database.
+- Without Backtrail, `workspace` in aimon's own `config.json`. A repository with a commit in the last 28 days is in development; the rest are parked and other.
 - A LaunchAgent in `~/Library/LaunchAgents` belongs to a repository when its working directory or program is inside it. Agents with `KeepAlive` are counted; scheduled agents are idle most of the time.
 - A listening port belongs to a repository when the working directory of its process is inside it. Processes of other users are not visible.
 - Time in an app is stored in the `uses` and `spent` tables, at most once per project per 10 minutes, when an app bundle that belongs to the project becomes the active app, when the popover opens (for aimon itself), or when a tool runs `aimon use <repository folder|thread name> [--via web|cli]`. A bundle belongs to a project when it is inside the repository, when its name matches the repository folder, or when the `apps` map in `config.json` names it (`{"apps": {"Demo.app": "demo/demo-app"}}`).
