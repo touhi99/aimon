@@ -8,9 +8,7 @@ extension Color {
     }
     static let hBg = Color(hex: 0x0a0a0b)
     static let hSide = Color(hex: 0x0e0e10)
-    static let hRaised = Color(hex: 0x1a1a1e)
     static let hLine = Color(hex: 0x242428)
-    static let hLine2 = Color(hex: 0x303036)
     static let hInk = Color(hex: 0xf4f4f5)
     static let hSoft = Color(hex: 0xc4c4cc)
     static let hMut = Color(hex: 0x8b8b95)

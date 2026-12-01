@@ -28,6 +28,8 @@ extension Store {
             guard let s = p.security else { continue }
             if s.secrets > 0 {
                 out.append(Attention(level: .red, text: "\(p.name): \(s.secrets) secret\(s.secrets == 1 ? "" : "s") in git history", detail: "security scan", page: 3, project: p.name))
+            } else if !s.malware.isEmpty {
+                out.append(Attention(level: .red, text: "\(p.name): malicious package", detail: s.malware.map(\.short).joined(separator: ", "), page: 3, project: p.name))
             } else if s.advisories > 0 {
                 out.append(Attention(level: .amber, text: "\(p.name): \(s.advisories) dependency advisor\(s.advisories == 1 ? "y" : "ies")", detail: s.items.map { $0.count == 1 ? $0[0].short : $0.map(\.package).joined(separator: ", ") } ?? "security scan", page: 3, project: p.name))
             }

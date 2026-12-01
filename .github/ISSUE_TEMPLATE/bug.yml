@@ -1,0 +1,22 @@
+name: Bug
+description: Something shows a wrong number, a wrong state, or crashes
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The page, what it showed, and what was expected.
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The last lines of ~/Library/Logs/dev/dev.aimon.app.log, if the app misbehaved.
+      render: text

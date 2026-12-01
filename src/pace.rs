@@ -1,9 +1,10 @@
-use chrono::{DateTime, Datelike, Duration, Local, NaiveDate};
-use rusqlite::{Connection, OpenFlags};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, TimeZone};
+use rusqlite::{params, Connection, OpenFlags};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::time::SystemTime;
 
 const WEEKS: i64 = 8;
@@ -24,60 +25,96 @@ fn is_prompt(e: &Value) -> bool {
     }
 }
 
+fn file_runs(path: &Path) -> Vec<(i64, i64)> {
+    let Ok(file) = File::open(path) else {
+        return vec![];
+    };
+    let mut runs = vec![];
+    let (mut start, mut last): (Option<i64>, Option<i64>) = (None, None);
+    let mut close = |start: Option<i64>, last: Option<i64>| {
+        if let (Some(s), Some(l)) = (start, last) {
+            if l > s {
+                runs.push((s, l));
+            }
+        }
+    };
+    for line in BufReader::new(file).lines().map_while(Result::ok) {
+        if !line.contains("\"timestamp\"") {
+            continue;
+        }
+        let Ok(e) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let Some(ts) = e["timestamp"]
+            .as_str()
+            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+            .map(|t| t.timestamp_millis())
+        else {
+            continue;
+        };
+        if is_prompt(&e) {
+            close(start, last);
+            start = Some(ts);
+            last = None;
+        } else if e["type"] == "assistant" {
+            last = Some(ts);
+        }
+    }
+    close(start, last);
+    runs
+}
+
 fn run_lengths(from: NaiveDate) -> BTreeMap<NaiveDate, Vec<i64>> {
     let cutoff = SystemTime::now() - std::time::Duration::from_hours(24 * 7 * 9);
     let mut weeks: BTreeMap<NaiveDate, Vec<i64>> = BTreeMap::new();
-    let Ok(projects) = fs::read_dir(crate::home().join(".claude/projects")) else {
+    let Ok(projects) = fs::read_dir(crate::db::home().join(".claude/projects")) else {
         return weeks;
     };
-    for f in projects
+    let mut c = crate::db::open_db();
+    let tx = c
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .expect("begin transaction");
+    for (f, len) in projects
         .flatten()
         .filter_map(|p| fs::read_dir(p.path()).ok())
         .flatten()
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
-        .filter(|p| {
-            fs::metadata(p)
-                .and_then(|m| m.modified())
-                .is_ok_and(|m| m > cutoff)
+        .filter_map(|p| {
+            let m = fs::metadata(&p).ok()?;
+            (m.modified().ok()? > cutoff).then(|| (p, i64::try_from(m.len()).unwrap_or(i64::MAX)))
         })
     {
-        let Ok(file) = File::open(&f) else { continue };
-        let mut start: Option<DateTime<Local>> = None;
-        let mut last: Option<DateTime<Local>> = None;
-        let mut close = |start: Option<DateTime<Local>>, last: Option<DateTime<Local>>| {
-            if let (Some(s), Some(l)) = (start, last) {
-                let d = monday(s.date_naive());
-                if l > s && d >= from {
-                    weeks.entry(d).or_default().push((l - s).num_seconds());
-                }
-            }
-        };
-        for line in BufReader::new(file).lines().map_while(Result::ok) {
-            if !line.contains("\"timestamp\"") {
-                continue;
-            }
-            let Ok(e) = serde_json::from_str::<Value>(&line) else {
-                continue;
-            };
-            let Some(ts) = e["timestamp"]
-                .as_str()
-                .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-                .map(|t| t.with_timezone(&Local))
-            else {
+        let key = f.to_string_lossy();
+        let cached = tx
+            .query_row(
+                "SELECT runs FROM pacefile WHERE path=?1 AND len=?2",
+                params![key, len],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|t| serde_json::from_str::<Vec<(i64, i64)>>(&t).ok());
+        let runs = cached.unwrap_or_else(|| {
+            let runs = file_runs(&f);
+            tx.execute(
+                "INSERT OR REPLACE INTO pacefile VALUES(?1,?2,?3)",
+                params![key, len, json!(runs).to_string()],
+            )
+            .expect("write to database");
+            runs
+        });
+        for (s, l) in runs {
+            let Some(started) = Local.timestamp_millis_opt(s).single() else {
                 continue;
             };
-            if is_prompt(&e) {
-                close(start, last);
-                start = Some(ts);
-                last = None;
-            } else if e["type"] == "assistant" {
-                last = Some(ts);
+            let d = monday(started.date_naive());
+            if d >= from {
+                weeks.entry(d).or_default().push((l - s) / 1000);
             }
         }
-        close(start, last);
     }
+    tx.commit().expect("commit transaction");
     weeks
 }
 
@@ -90,7 +127,7 @@ fn percentile(sorted: &[i64], q: usize) -> i64 {
 
 fn corrections(from: NaiveDate) -> Option<BTreeMap<NaiveDate, (i64, i64)>> {
     let c = Connection::open_with_flags(
-        crate::home().join("Library/Application Support/Backtrail/backtrail.db"),
+        crate::db::home().join("Library/Application Support/Backtrail/backtrail.db"),
         OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .ok()?;
@@ -118,7 +155,7 @@ fn corrections(from: NaiveDate) -> Option<BTreeMap<NaiveDate, (i64, i64)>> {
 }
 
 fn commit_days(path: &std::path::Path) -> Vec<String> {
-    let mut days: Vec<String> = crate::out_of(
+    let mut days: Vec<String> = crate::shell::out_of(
         "git",
         &[
             "-C",
@@ -154,11 +191,12 @@ pub fn report() {
                    "p90_secs": percentile(&r, 90), "tagged_turns": turns, "corrections": fixes})
         })
         .collect();
-    let (_, repos) = crate::workspace_repos();
+    let (_, repos) = crate::repos::workspace_repos();
+    let days = crate::shell::par_map(&repos, |r| commit_days(&r.1));
     let mut projects: Vec<Value> = repos
         .iter()
-        .map(|(name, path, state)| {
-            let dates = commit_days(path);
+        .zip(days)
+        .map(|((name, _, state), dates)| {
             let today = Local::now().date_naive();
             let strip: Vec<bool> = (0..28)
                 .rev()

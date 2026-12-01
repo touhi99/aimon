@@ -1,6 +1,6 @@
 ---
 name: aimon
-description: Query AI Project Monitor (aimon) from the shell. Use for questions about network flows per process, API spend and tokens, Claude Code tool failures and sessions, which projects are used or stale, LaunchAgent and port state of projects, or security scan results.
+description: Query AI Monitor (aimon) from the shell. Use for questions about network flows per process, API spend and tokens, Claude Code tool failures and sessions, which projects are used or stale, LaunchAgent and port state of projects, or security scan results.
 ---
 
 # aimon CLI
@@ -25,6 +25,7 @@ The built-in usage text only lists `today|by-project|by-model|scan`; the other c
 | Secret and advisory scan results | `aimon security` |
 | Record a use of a project | `aimon use <folder\|thread> [--via web\|cli]` |
 | Enable plan limits or Ollama spend | `aimon config <claude_limits\|ollama> <on\|off>` |
+| Set the projects folder when Backtrail is not installed | `aimon config workspace <folder>` |
 
 `aimon usage` is project usage (days used), not spend. `aimon pace` reads run length from `~/.claude/projects` (prompt to last agent reply, p50 and p90 seconds) and corrections from Backtrail's `turn_tags`; `tagged_turns: 0` means that week is not tagged yet, not zero corrections. Spend is `today`, `by-project`, `by-model`, `month`.
 

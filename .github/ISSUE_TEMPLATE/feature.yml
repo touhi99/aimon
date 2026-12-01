@@ -1,0 +1,10 @@
+name: Feature
+description: A page, number or source that is missing
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What is missing
+      description: The question the app cannot answer today.
+    validations:
+      required: true

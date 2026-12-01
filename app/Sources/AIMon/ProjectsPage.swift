@@ -54,7 +54,13 @@ struct ProjectsPage: View {
             ("Parked and other", all.filter { $0.state != "moving" && $0.state != "built" }),
         ]
         VStack(alignment: .leading, spacing: 26) {
-            if all.isEmpty {
+            if all.isEmpty, let p = store.projects, p.root == nil {
+                VStack(spacing: 8) {
+                    Text("No projects folder set").font(.system(size: 15, weight: .semibold))
+                    (Text("Run ") + Text("aimon config workspace ~/code").font(.system(size: 12.5, design: .monospaced)) + Text(" with the folder that holds the git repositories, or install Backtrail."))
+                        .font(.system(size: 13)).foregroundStyle(Color.hMut).multilineTextAlignment(.center).textSelection(.enabled)
+                }.frame(maxWidth: .infinity, minHeight: 120)
+            } else if all.isEmpty {
                 Text("Reading projects…").font(.system(size: 14)).foregroundStyle(Color.hMut).frame(maxWidth: .infinity, minHeight: 120)
             }
             ForEach(groups.filter { !$0.1.isEmpty }, id: \.0) { g in
@@ -252,8 +258,7 @@ struct YearGrid: View {
                             let day = cal.date(byAdding: .day, value: d, to: w)!
                             let v = used[fmt.string(from: day)]
                             RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                                .fill(day > today ? Color.clear : v.map { emerald.opacity(0.3 + 0.7 * (Double($0) / Double(top)).squareRoot()) }
-                                    ?? Color.white.opacity(day < tracked ? 0.025 : 0.06))
+                                .fill(shade(day: day, value: v, top: top, today: today, tracked: tracked))
                                 .frame(width: cell, height: cell)
                                 .help(day.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)) + (v.map { " · " + describe($0) } ?? ""))
                         }
@@ -262,5 +267,12 @@ struct YearGrid: View {
             }
         }
         .frame(height: 7 * 13 + 6 * 3)
+    }
+
+    private func shade(day: Date, value: Int?, top: Int, today: Date, tracked: Date) -> Color {
+        if day > today { return .clear }
+        guard let value else { return Color.white.opacity(day < tracked ? 0.025 : 0.06) }
+        let level: Double = (Double(value) / Double(top)).squareRoot()
+        return emerald.opacity(0.3 + 0.7 * level)
     }
 }
