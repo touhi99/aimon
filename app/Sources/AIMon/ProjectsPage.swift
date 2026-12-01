@@ -258,8 +258,7 @@ struct YearGrid: View {
                             let day = cal.date(byAdding: .day, value: d, to: w)!
                             let v = used[fmt.string(from: day)]
                             RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                                .fill(day > today ? Color.clear : v.map { emerald.opacity(0.3 + 0.7 * (Double($0) / Double(top)).squareRoot()) }
-                                    ?? Color.white.opacity(day < tracked ? 0.025 : 0.06))
+                                .fill(shade(day: day, value: v, top: top, today: today, tracked: tracked))
                                 .frame(width: cell, height: cell)
                                 .help(day.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)) + (v.map { " · " + describe($0) } ?? ""))
                         }
@@ -268,5 +267,12 @@ struct YearGrid: View {
             }
         }
         .frame(height: 7 * 13 + 6 * 3)
+    }
+
+    private func shade(day: Date, value: Int?, top: Int, today: Date, tracked: Date) -> Color {
+        if day > today { return .clear }
+        guard let value else { return Color.white.opacity(day < tracked ? 0.025 : 0.06) }
+        let level: Double = (Double(value) / Double(top)).squareRoot()
+        return emerald.opacity(0.3 + 0.7 * level)
     }
 }
