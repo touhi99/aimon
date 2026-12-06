@@ -38,6 +38,12 @@ Claude Code activity from its session logs: failed tool calls per day for 7 days
 
 Outbound traffic per process in 24 hours, 90 days or a year, as bars for bytes sent and received. Raw samples are dropped after 8 days; a per-process daily total in the `netday` table is kept for the longer ranges, and open connections show only on 24 hours. AI-related processes are marked, and processes with unrecognised hosts are orange. A click shows open connections and hosts. Hosts are resolved by reverse DNS, so entries are IP-level.
 
+## Corrections
+
+The share of user messages that pushed back on the agent, week by week, by kind and by project, read from a running
+Backtrail server (`/api/corrections`). A click on a bar, week, kind or project lists those messages; a message opens its
+session in Backtrail's web app.
+
 ## Logs
 
 Every LaunchAgent in `~/Library/LaunchAgents` that writes a log, as a tile: running, on a schedule or by hand, or stopped or failed, with its errors in the last 24 hours (consecutive error lines count once) and when it last wrote. A click shows the last 300 lines with a time for each, lines older than 24 hours dimmed, error lines marked, an errors-only switch and a button that opens the file in Console. The menu bar card for a stopped service opens its log.

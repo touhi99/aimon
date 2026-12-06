@@ -113,16 +113,20 @@ struct OverviewView: View {
 
     private func pace(_ p: PaceData) -> some View {
         let run = p.weeks.last { $0.runs > 0 }
-        let fix = p.weeks.last { $0.rate != nil }?.rate
+        let corr = (store.corrections?.weeks ?? []).map { $0.turns > 0 ? $0.corrections * 100 / $0.turns : 0 }
         return HStack(alignment: .top, spacing: 14) {
             card("Agent works alone", run.map { Fmt.duration($0.p90_secs) } ?? "–", .hInk) {
                 Bars(values: p.weeks.map { $0.runs > 0 ? $0.p90_secs : nil }, color: emerald)
             }
             .help("90th percentile of time from a prompt to the agent's last reply")
-            card("You correct it", fix.map { "\($0)%" } ?? "–", .hAmber) {
-                Bars(values: p.weeks.map(\.rate), color: .hAmber)
+            Button { go(7) } label: {
+                card("You correct it", corr.last.map { "\($0)%" } ?? "–", .hAmber) {
+                    Bars(values: corr.map { Optional($0) }, color: .hAmber)
+                }
+                .contentShape(Rectangle())
             }
-            .help("Share of your messages that pushed back, from Backtrail")
+            .buttonStyle(.plain)
+            .help("Share of your messages that pushed back, from Backtrail; opens Corrections")
             Button { go(3) } label: {
                 card("Projects kept alive", "\(p.maintained) / \(p.projects_total)", .hInk) {
                     HouseRing(value: Double(p.maintained) / Double(max(p.projects_total, 1)), colors: [emerald, emerald], size: 62, stroke: 8) { EmptyView() }
