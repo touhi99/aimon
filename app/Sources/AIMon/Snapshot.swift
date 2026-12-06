@@ -221,6 +221,8 @@ final class Store: ObservableObject {
     @Published var projects: ProjData?
     @Published var usage: UseData?
     @Published var pace: PaceData?
+    @Published var corrections: CorrData?
+    @Published var correctionsTried = false
     private var usageAt = Date.distantPast
     var trackedApps: Set<String> { Set(usage?.rows.flatMap { $0.apps } ?? []) }
     var onChange: (() -> Void)?
@@ -328,6 +330,11 @@ final class Store: ObservableObject {
 
     private var refreshing = false
 
+    nonisolated static func backtrail<T: Decodable>(_ path: String) async -> T? {
+        guard let url = URL(string: backtrailURL + path), let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
+    }
+
     func refresh() {
         guard !refreshing else { return }
         refreshing = true
@@ -340,6 +347,8 @@ final class Store: ObservableObject {
             } catch {
                 await MainActor.run { self.error = "\(error)"; self.onChange?() }
             }
+            let corr: CorrData? = await Store.backtrail("/api/corrections")
+            await MainActor.run { self.corrections = corr; self.correctionsTried = true }
             let p = Store.run(bin, ["projects"]).flatMap { try? JSONDecoder().decode(ProjData.self, from: $0) }
             await MainActor.run { if let p { self.projects = p; self.onChange?() } }
             if await MainActor.run(body: { Date().timeIntervalSince(self.usageAt) > 300 }) {
