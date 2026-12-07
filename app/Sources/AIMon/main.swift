@@ -152,6 +152,12 @@ MainActor.assumeIsolated {
         let out = CommandLine.arguments[i + 1]
         let store = Store()
         store.start()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+            let name = ProcessInfo.processInfo.environment["AIMON_OPEN"]
+            if let name, let open = store.projects?.projects.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+                store.loadCommits(open.path)
+            }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 25) {
             let env = ProcessInfo.processInfo.environment
             let wide = env["AIMON_WINDOW"] != nil

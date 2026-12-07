@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 
 private struct Item: Identifiable {
@@ -81,7 +82,7 @@ struct ProjectsPage: View {
                 legend(.hRose, "service stopped")
                 legend(.hOrange, "needs a push or fix")
                 Spacer()
-                Text("Click a project for its year").font(.system(size: 12)).foregroundStyle(Color.hMut)
+                Text("Click a project for its commits and app time by day").font(.system(size: 12)).foregroundStyle(Color.hMut)
             }
         }
     }
@@ -183,23 +184,14 @@ struct ProjectsPage: View {
                     .textSelection(.enabled).padding(.leading, 22)
                 }
             }
-            if let path = it.row?.path {
-                VStack(alignment: .leading, spacing: 8) {
-                    let year = store.commitYears[path]
-                    Label13("Commit days, last year", trailing: year.map { "\($0.days.count) days, \($0.counts.reduce(0, +)) commits" })
-                    if let year {
-                        YearGrid(commits: year)
-                    } else {
-                        strip(it.pace?.strip ?? [], tint: emerald, height: 26)
-                    }
-                }
-                .task(id: path) { store.loadCommits(path) }
-            }
-            if let u = it.use {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label13("Days in its app, last year")
-                    YearGrid(row: u, since: store.usage?.since)
-                }
+            if it.row != nil || it.use != nil {
+                DailyChart(
+                    commits: it.row.flatMap { store.commitYears[$0.path] },
+                    hasRepo: it.row != nil,
+                    use: it.use,
+                    since: store.usage?.since
+                )
+                .task(id: it.row?.path) { if let p = it.row?.path { store.loadCommits(p) } }
             }
             if let p = it.row?.path {
                 Text(p).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Color.hMut).textSelection(.enabled)
@@ -221,58 +213,155 @@ struct ProjectsPage: View {
     }
 }
 
-struct YearGrid: View {
-    let used: [String: Int]
-    let since: Int?
-    let describe: (Int) -> String
-
-    init(row: UseRow, since: Int?) {
-        let byTime = row.day_secs.contains { $0 > 0 }
-        used = Dictionary(uniqueKeysWithValues: zip(row.days, byTime ? row.day_secs : row.counts)).filter { $0.value > 0 }
-        self.since = since
-        describe = { byTime ? Fmt.duration($0) : "\($0) opens" }
+struct DailyChart: View {
+    struct Day: Identifiable {
+        let day: Date
+        let value: Double
+        var id: Date { day }
     }
 
-    init(commits: CommitYear) {
-        used = Dictionary(uniqueKeysWithValues: zip(commits.days, commits.counts))
-        since = nil
-        describe = { $0 == 1 ? "1 commit" : "\($0) commits" }
+    let commits: [Day]?
+    let hasRepo: Bool
+    let use: [Day]?
+    let useByTime: Bool
+    let tracked: Date?
+    let start: Date
+    let today: Date
+    @State private var hover: Date?
+
+    private static let appTint = Color(hex: 0x38bdf8)
+    private static let labelWidth: CGFloat = 46
+
+    init(commits: CommitYear?, hasRepo: Bool, use: UseRow?, since: Int?) {
+        let cal = Calendar.current
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd"
+        func days(_ keys: [String], _ values: [Int], scale: Double) -> [Day] {
+            zip(keys, values).compactMap { key, value in
+                guard value > 0, let d = fmt.date(from: key) else { return nil }
+                return Day(day: cal.startOfDay(for: d), value: Double(value) / scale)
+            }
+        }
+        let byTime = use?.day_secs.contains { $0 > 0 } ?? false
+        self.commits = commits.map { days($0.days, $0.counts, scale: 1) }
+        self.hasRepo = hasRepo
+        self.use = use.map { days($0.days, byTime ? $0.day_secs : $0.counts, scale: byTime ? 60 : 1) }
+        useByTime = byTime
+        today = cal.startOfDay(for: Date())
+        tracked = since.map { cal.startOfDay(for: Date(timeIntervalSince1970: TimeInterval($0))) }
+        let first = ((self.commits ?? []) + (self.use ?? [])).map(\.day).min() ?? today
+        let earliest = cal.date(byAdding: .day, value: -364, to: today)!
+        let latest = cal.date(byAdding: .day, value: -27, to: today)!
+        start = min(max(first, earliest), latest)
     }
 
     var body: some View {
-        let cal = Calendar(identifier: .iso8601)
-        let today = cal.startOfDay(for: Date())
-        let tracked = cal.startOfDay(for: since.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? today)
-        let thisMonday = cal.date(from: cal.dateComponents([.yearForWeekOfYear, .weekOfYear], from: today))!
-        let start = cal.date(byAdding: .weekOfYear, value: -52, to: thisMonday)!
-        let fmt = DateFormatter()
-        fmt.dateFormat = "yyyy-MM-dd"
-        let top = max(1, used.values.max() ?? 1)
-        let weeks = (0...52).map { cal.date(byAdding: .weekOfYear, value: $0, to: start)! }
-        return GeometryReader { g in
-            let cell = min(13, (g.size.width - 52 * 3) / 53)
-            HStack(spacing: 3) {
-                ForEach(weeks, id: \.self) { w in
-                    VStack(spacing: 3) {
-                        ForEach(0..<7, id: \.self) { d in
-                            let day = cal.date(byAdding: .day, value: d, to: w)!
-                            let v = used[fmt.string(from: day)]
-                            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                                .fill(shade(day: day, value: v, top: top, today: today, tracked: tracked))
-                                .frame(width: cell, height: cell)
-                                .help(day.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)) + (v.map { " · " + describe($0) } ?? ""))
-                        }
-                    }
+        let end = Calendar.current.date(byAdding: .day, value: 1, to: today)!
+        VStack(alignment: .leading, spacing: 16) {
+            Label13("Each day since \(start.formatted(.dateTime.month(.abbreviated).day()))")
+            if hasRepo {
+                VStack(alignment: .leading, spacing: 6) {
+                    commitHeader
+                    bars(commits ?? [], tint: emerald, end: end, untracked: nil, dates: use == nil, label: Self.count)
+                        .frame(height: use == nil ? 96 : 72)
+                }
+            }
+            if let use {
+                VStack(alignment: .leading, spacing: 6) {
+                    useHeader(use)
+                    bars(use, tint: Self.appTint, end: end, untracked: tracked.flatMap { $0 > start ? $0 : nil }, dates: true,
+                         label: useByTime ? Self.minutes : Self.count)
+                        .frame(height: 96)
                 }
             }
         }
-        .frame(height: 7 * 13 + 6 * 3)
     }
 
-    private func shade(day: Date, value: Int?, top: Int, today: Date, tracked: Date) -> Color {
-        if day > today { return .clear }
-        guard let value else { return Color.white.opacity(day < tracked ? 0.025 : 0.06) }
-        let level: Double = (Double(value) / Double(top)).squareRoot()
-        return emerald.opacity(0.3 + 0.7 * level)
+    private var hoverName: String? {
+        hover.map { $0.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) }
+    }
+
+    private func value(_ data: [Day], on day: Date) -> Double {
+        data.first { Calendar.current.isDate($0.day, inSameDayAs: day) }?.value ?? 0
+    }
+
+    private var commitHeader: some View {
+        guard let commits else { return header("–", "reading git history", tint: emerald) }
+        if let hover, let name = hoverName {
+            let n = Int(value(commits, on: hover))
+            return header("\(n)", (n == 1 ? "commit on " : "commits on ") + name, tint: emerald)
+        }
+        let total = Int(commits.reduce(0) { $0 + $1.value })
+        return header("\(total)", "commits on \(commits.count) days", tint: emerald)
+    }
+
+    private func useHeader(_ use: [Day]) -> some View {
+        let shown: (Double) -> String = { useByTime ? Fmt.duration(Int(($0 * 60).rounded())) : "\(Int($0))" }
+        let unit = useByTime ? "in its app" : "app opens"
+        if let hover, let name = hoverName {
+            if let tracked, hover < tracked { return header("–", "not tracked on \(name)", tint: Self.appTint) }
+            return header(shown(value(use, on: hover)), "\(unit) on \(name)", tint: Self.appTint)
+        }
+        return header(shown(use.reduce(0) { $0 + $1.value }), "\(unit) over \(use.count) days", tint: Self.appTint)
+    }
+
+    private func header(_ value: String, _ note: String, tint: Color) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            RoundedRectangle(cornerRadius: 2).fill(tint).frame(width: 9, height: 9)
+            Text(value).font(.system(size: 18, weight: .semibold)).monospacedDigit().foregroundStyle(Color.hInk)
+            Text(note).font(.system(size: 12.5)).foregroundStyle(Color.hMut)
+        }
+    }
+
+    private func bars(_ data: [Day], tint: Color, end: Date, untracked: Date?, dates: Bool, label: @escaping (Double) -> String) -> some View {
+        let cal = Calendar.current
+        let weekly = (cal.dateComponents([.day], from: start, to: today).day ?? 0) <= 90
+        let top = max(data.map(\.value).max() ?? 0, 2)
+        return Chart {
+            if let untracked {
+                RectangleMark(xStart: .value("From", start), xEnd: .value("To", untracked))
+                    .foregroundStyle(Color.white.opacity(0.035))
+                    .annotation(position: .overlay, alignment: .center) {
+                        Text("App time recorded from \(untracked.formatted(.dateTime.month(.abbreviated).day()))")
+                            .font(.system(size: 11.5)).foregroundStyle(Color.hMut).multilineTextAlignment(.center).padding(.horizontal, 6)
+                    }
+            }
+            ForEach(data) { d in
+                BarMark(x: .value("Day", d.day, unit: .day), y: .value("Value", d.value))
+                    .clipShape(RoundedRectangle(cornerRadius: 2))
+                    .foregroundStyle(hover.map { cal.isDate($0, inSameDayAs: d.day) } ?? true ? tint : tint.opacity(0.35))
+            }
+        }
+        .chartXScale(domain: start...end, range: .plotDimension(startPadding: 4, endPadding: 28))
+        .chartYScale(domain: 0...top)
+        .chartXSelection(value: $hover)
+        .chartYAxis {
+            AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { v in
+                AxisGridLine().foregroundStyle(Color.white.opacity(0.06))
+                AxisValueLabel {
+                    Text(v.as(Double.self).map(label) ?? "")
+                        .font(.system(size: 11)).foregroundStyle(Color.hMut)
+                        .frame(width: Self.labelWidth, alignment: .trailing)
+                }
+            }
+        }
+        .chartXAxis {
+            AxisMarks(values: weekly ? .stride(by: .weekOfYear) : .stride(by: .month)) { _ in
+                AxisGridLine().foregroundStyle(Color.white.opacity(0.04))
+                if dates {
+                    AxisValueLabel(format: weekly ? .dateTime.month(.abbreviated).day() : .dateTime.month(.abbreviated))
+                        .foregroundStyle(Color.hMut)
+                }
+            }
+        }
+    }
+
+    private static func count(_ v: Double) -> String {
+        v == v.rounded() ? "\(Int(v))" : ""
+    }
+
+    private static func minutes(_ m: Double) -> String {
+        let n = Int(m.rounded())
+        return n >= 60 && n % 60 == 0 ? "\(n / 60)h" : Fmt.duration(n * 60)
     }
 }
