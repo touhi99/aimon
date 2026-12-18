@@ -243,14 +243,11 @@ pub(crate) fn fetch_ollama() -> Value {
     let Some(d) = res else {
         return json!({"source": "error", "fetched": now});
     };
-    let daily: Vec<f64> = d["buckets"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .map(|b| b["usage_usd"].as_f64().unwrap_or(0.0))
-                .collect()
-        })
-        .unwrap_or_default();
+    let daily: Vec<f64> = d["buckets"].as_array().map_or_default(|a| {
+        a.iter()
+            .map(|b| b["usage_usd"].as_f64().unwrap_or(0.0))
+            .collect()
+    });
     let first = d["buckets"]
         .as_array()
         .and_then(|a| a.first())

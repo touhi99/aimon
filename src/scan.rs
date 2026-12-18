@@ -20,8 +20,7 @@ pub(crate) fn scan_inbox(c: &Connection) {
         }
         let name = path
             .file_name()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default();
+            .map_or_default(|s| s.to_string_lossy().to_string());
         let Ok(txt) = fs::read_to_string(&path) else {
             continue;
         };
@@ -316,7 +315,7 @@ pub(crate) fn note_tools(tx: &rusqlite::Transaction<'_>, line: &str) {
                     Some(r) => r.replacen("__", ":", 1),
                     None => name.to_string(),
                 };
-                let arg = b.get("input").map(tool_arg).unwrap_or_default();
+                let arg = b.get("input").map_or_default(tool_arg);
                 tx.execute("INSERT INTO tools(id, ts, sess, project, tool, arg) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET arg=excluded.arg, project=excluded.project", params![id, ts, sess, project, tool, arg]).expect("write to database");
             }
             Some("tool_result")
