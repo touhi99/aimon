@@ -6,10 +6,9 @@ The window holds the history and the detail. It is dark, with a sidebar, and sho
 
 ## Overview
 
-The plan ring, API spend this month, tokens in 7 days and failed tool calls in 24 hours, each a link to its page. Below, the attention cards and three cards for the last 8 weeks, from `aimon pace`:
+The plan ring, API spend this month, tokens in 7 days and failed tool calls in 24 hours, each a link to its page. Below, the attention cards and two cards for the last 8 weeks, from `aimon pace`:
 
 - Agent works alone: the 90th percentile of run length, the time from a prompt to the agent's last reply before the next prompt, read from `~/.claude/projects`.
-- Corrections: the share of user messages tagged as pushback in Backtrail's `turn_tags` table, filled by `skill/corrections.sh` in the Backtrail repository.
 - Projects kept alive: repositories with commits on 5 or more days in the last 28.
 
 ## Projects
@@ -37,12 +36,6 @@ Claude Code activity from its session logs: failed tool calls per day for 7 days
 ## Network
 
 Outbound traffic per process in 24 hours, 90 days or a year, as bars for bytes sent and received. Raw samples are dropped after 8 days; a per-process daily total in the `netday` table is kept for the longer ranges, and open connections show only on 24 hours. AI-related processes are marked, and processes with unrecognised hosts are orange. A click shows open connections and hosts. Hosts are resolved by reverse DNS, so entries are IP-level.
-
-## Corrections
-
-The share of user messages that pushed back on the agent, week by week, by kind and by project, read from a running
-Backtrail server (`/api/corrections`). A click on a bar, week, kind or project lists those messages; a message opens its
-session in Backtrail's web app.
 
 ## Logs
 

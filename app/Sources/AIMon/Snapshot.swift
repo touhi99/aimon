@@ -139,16 +139,15 @@ struct UseRow: Codable, Identifiable {
 struct UseData: Codable { var since: Int?; var rows: [UseRow]; var untracked: [String] }
 
 struct PaceWeek: Codable, Identifiable {
-    var week: String; var runs: Int; var p50_secs: Int; var p90_secs: Int; var tagged_turns: Int; var corrections: Int
+    var week: String; var runs: Int; var p50_secs: Int; var p90_secs: Int
     var id: String { week }
-    var rate: Int? { tagged_turns > 0 ? corrections * 100 / tagged_turns : nil }
 }
 struct PaceProject: Codable, Identifiable {
     var name: String; var state: String?; var commit_days28: Int; var maintained: Bool; var strip: [Bool]?
     var id: String { name }
 }
 struct PaceData: Codable {
-    var weeks: [PaceWeek]; var corrections_tracked: Bool
+    var weeks: [PaceWeek]
     var maintained: Int; var projects_total: Int; var projects: [PaceProject]
 }
 
@@ -221,8 +220,6 @@ final class Store: ObservableObject {
     @Published var projects: ProjData?
     @Published var usage: UseData?
     @Published var pace: PaceData?
-    @Published var corrections: CorrData?
-    @Published var correctionsTried = false
     private var usageAt = Date.distantPast
     var trackedApps: Set<String> { Set(usage?.rows.flatMap { $0.apps } ?? []) }
     var onChange: (() -> Void)?
@@ -330,11 +327,6 @@ final class Store: ObservableObject {
 
     private var refreshing = false
 
-    nonisolated static func backtrail<T: Decodable>(_ path: String) async -> T? {
-        guard let url = URL(string: backtrailURL + path), let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
-        return try? JSONDecoder().decode(T.self, from: data)
-    }
-
     func refresh() {
         guard !refreshing else { return }
         refreshing = true
@@ -347,8 +339,6 @@ final class Store: ObservableObject {
             } catch {
                 await MainActor.run { self.error = "\(error)"; self.onChange?() }
             }
-            let corr: CorrData? = await Store.backtrail("/api/corrections")
-            await MainActor.run { self.corrections = corr; self.correctionsTried = true }
             let p = Store.run(bin, ["projects"]).flatMap { try? JSONDecoder().decode(ProjData.self, from: $0) }
             await MainActor.run { if let p { self.projects = p; self.onChange?() } }
             if await MainActor.run(body: { Date().timeIntervalSince(self.usageAt) > 300 }) {

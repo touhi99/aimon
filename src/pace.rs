@@ -1,5 +1,5 @@
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, TimeZone};
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::params;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -125,35 +125,6 @@ fn percentile(sorted: &[i64], q: usize) -> i64 {
         .unwrap_or(0)
 }
 
-fn corrections(from: NaiveDate) -> Option<BTreeMap<NaiveDate, (i64, i64)>> {
-    let c = Connection::open_with_flags(
-        crate::db::home().join("Library/Application Support/Backtrail/backtrail.db"),
-        OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .ok()?;
-    let mut q = c
-        .prepare(
-            "SELECT date(u.ts, 'weekday 0', '-6 days'), COUNT(*), SUM(t.correction)
-             FROM turn_tags t JOIN chunks u ON u.id=t.chunk_id
-             WHERE u.ts >= ?1 GROUP BY 1",
-        )
-        .ok()?;
-    let rows = q
-        .query_map([from.to_string()], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, i64>(2)?,
-            ))
-        })
-        .ok()?;
-    Some(
-        rows.flatten()
-            .filter_map(|(w, n, y)| Some((w.parse().ok()?, (n, y))))
-            .collect(),
-    )
-}
-
 fn commit_days(path: &std::path::Path) -> Vec<String> {
     let mut days: Vec<String> = crate::shell::out_of(
         "git",
@@ -177,18 +148,13 @@ fn commit_days(path: &std::path::Path) -> Vec<String> {
 pub fn report() {
     let from = monday(Local::now().date_naive()) - Duration::days(7 * (WEEKS - 1));
     let runs = run_lengths(from);
-    let tags = corrections(from);
     let weeks: Vec<Value> = (0..WEEKS)
         .map(|k| from + Duration::days(7 * k))
         .map(|w| {
             let mut r = runs.get(&w).cloned().unwrap_or_default();
             r.sort_unstable();
-            let (turns, fixes) = tags
-                .as_ref()
-                .and_then(|t| t.get(&w).copied())
-                .unwrap_or((0, 0));
             json!({"week": w.to_string(), "runs": r.len(), "p50_secs": percentile(&r, 50),
-                   "p90_secs": percentile(&r, 90), "tagged_turns": turns, "corrections": fixes})
+                   "p90_secs": percentile(&r, 90)})
         })
         .collect();
     let (_, repos) = crate::repos::workspace_repos();
@@ -210,7 +176,7 @@ pub fn report() {
     let maintained = projects.iter().filter(|p| p["maintained"] == true).count();
     println!(
         "{}",
-        json!({"weeks": weeks, "corrections_tracked": tags.is_some(),
+        json!({"weeks": weeks,
                "maintained": maintained, "projects_total": projects.len(),
                "maintained_rule": format!("commits on {MAINTAINED_DAYS}+ days in the last 28"),
                "projects": projects})
