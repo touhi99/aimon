@@ -207,7 +207,7 @@ pub(crate) fn projects_report() {
         fs::read_to_string(home().join("Library/Application Support/aimon/security.json"))
             .ok()
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-            .map(|v| {
+            .map_or_default(|v| {
                 v["repos"]
                     .as_array()
                     .cloned()
@@ -219,8 +219,7 @@ pub(crate) fn projects_report() {
                         Some((path, r))
                     })
                     .collect()
-            })
-            .unwrap_or_default();
+            });
 
     let statuses = par_map(&repos, |r| {
         let dir = r.to_string_lossy();

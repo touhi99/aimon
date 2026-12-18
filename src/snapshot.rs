@@ -55,7 +55,6 @@ pub(crate) fn snapshot(c: &Connection) {
     let mut proj: HashMap<String, (i64, f64)> = HashMap::new();
     let mut proj_daily: HashMap<String, Vec<i64>> = HashMap::new();
     let limits = fetch_limits();
-    let no_plan = limits["source"] == "none";
     let mut models: HashMap<String, (i64, String)> = HashMap::new();
     let (mut c_tok, mut o_tok, mut c_in, mut c_out, mut c_cr, mut c_cw) =
         (0i64, 0i64, 0i64, 0i64, 0i64, 0i64);
@@ -74,7 +73,7 @@ pub(crate) fn snapshot(c: &Connection) {
         let cost = over
             .or_else(|| cost_of(&prices, m, *i, *o, *cr, *w5, *w1))
             .unwrap_or(0.0);
-        if kind == "api" || (no_plan && kind == "claude_sub") {
+        if kind == "api" {
             if in_chart {
                 api_daily[didx] += cost;
             }
@@ -110,7 +109,9 @@ pub(crate) fn snapshot(c: &Connection) {
                     .entry(aliases.get(pr).cloned().unwrap_or_else(|| pr.clone()))
                     .or_insert((0, 0.0));
                 e.0 += i + o;
-                e.1 += cost;
+                if kind == "api" {
+                    e.1 += cost;
+                }
             }
             models
                 .entry(format!("{m}|{kind}"))

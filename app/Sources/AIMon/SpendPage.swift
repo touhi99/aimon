@@ -220,7 +220,7 @@ struct SpendPage: View {
         let top = Double(max(s.projects.first?.tokens ?? 1, 1))
         let shown = allProjects ? s.projects : Array(s.projects.prefix(6))
         return panel {
-            Label13("Projects, 7 days", trailing: "tokens in and out · $ at API rates")
+            Label13("Projects, 7 days", trailing: "tokens in and out · $ paid API calls only")
             VStack(spacing: 2) {
                 ForEach(shown) { p in
                     let on = openProject == p.name

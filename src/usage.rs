@@ -147,8 +147,7 @@ pub(crate) fn usage_report() {
             if let Ok(mut q) = c.prepare("SELECT ts FROM uses WHERE key=?") {
                 v.extend(
                     q.query_map([k], |r| r.get::<_, i64>(0))
-                        .map(|r| r.flatten().collect::<Vec<_>>())
-                        .unwrap_or_default(),
+                        .map_or_default(|r| r.flatten().collect::<Vec<_>>()),
                 );
             }
         }
@@ -209,8 +208,7 @@ pub(crate) fn usage_report() {
     {
         let rel = path
             .strip_prefix(&ws)
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_default();
+            .map_or_default(|p| p.to_string_lossy().to_string());
         let mut keys = app_list.clone();
         keys.push(rel.clone());
         keys.push(name.clone());
@@ -247,8 +245,7 @@ pub(crate) fn usage_report() {
             if let Ok(mut q) = c.prepare("SELECT day, secs FROM spent WHERE key=?") {
                 for (d, n) in q
                     .query_map([k], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
-                    .map(|r| r.flatten().collect::<Vec<_>>())
-                    .unwrap_or_default()
+                    .map_or_default(|r| r.flatten().collect::<Vec<_>>())
                 {
                     if let Ok(d) = d.parse::<NaiveDate>() {
                         per_day.entry(d).or_default().1 += n;
