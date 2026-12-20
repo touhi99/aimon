@@ -55,6 +55,36 @@ pub(crate) fn time_cmd(a: &[String]) {
         .ok();
 }
 
+fn walk_apps(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth == 0 {
+        return;
+    }
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if !p.is_dir() {
+            continue;
+        }
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if name == ".build"
+            || name == "node_modules"
+            || name == "target"
+            || name == ".git"
+            || name == ".venv"
+        {
+            continue;
+        }
+        if p.extension().is_some_and(|x| x == "app") {
+            out.push(p);
+        } else {
+            walk_apps(&p, depth - 1, out);
+        }
+    }
+}
+
 pub(crate) fn app_bundles(repos: &[(String, PathBuf, String)]) -> Vec<PathBuf> {
     let mut out = vec![];
     for d in [PathBuf::from("/Applications"), home().join("Applications")] {
@@ -67,28 +97,7 @@ pub(crate) fn app_bundles(repos: &[(String, PathBuf, String)]) -> Vec<PathBuf> {
         }
     }
     for (_, r, _) in repos {
-        let found = out_of(
-            "find",
-            &[
-                &r.to_string_lossy(),
-                "-maxdepth",
-                "3",
-                "-name",
-                "*.app",
-                "-type",
-                "d",
-                "-not",
-                "-path",
-                "*/.build/*",
-                "-not",
-                "-path",
-                "*/node_modules/*",
-                "-not",
-                "-path",
-                "*/target/*",
-            ],
-        );
-        out.extend(found.lines().map(PathBuf::from));
+        walk_apps(r, 3, &mut out);
     }
     out
 }
@@ -233,9 +242,10 @@ pub(crate) fn usage_report() {
         };
         let mut per_day: std::collections::BTreeMap<NaiveDate, (usize, i64)> =
             std::collections::BTreeMap::new();
+        let since370 = day_start(370);
         for d in ts
             .iter()
-            .filter(|t| **t >= day_start(370))
+            .filter(|t| **t >= since370)
             .filter_map(|t| Local.timestamp_opt(*t, 0).single())
             .map(|t| t.date_naive())
         {

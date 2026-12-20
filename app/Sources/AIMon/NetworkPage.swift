@@ -43,8 +43,7 @@ struct NetworkPage: View {
         let procs = h?.procs ?? []
         let top = Double(max(procs.map { max($0.in, $0.out) }.max() ?? 1, 1))
         let since = h?.first.flatMap { f in
-            let fmt = DateFormatter(); fmt.dateFormat = "yyyy-MM-dd"
-            return fmt.date(from: f)?.formatted(.dateTime.month(.abbreviated).day())
+            Fmt.parseDay(f)?.formatted(.dateTime.month(.abbreviated).day())
         }
         return VStack(alignment: .leading, spacing: 14) {
             header(since.map { "kept since \($0)" })

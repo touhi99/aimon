@@ -165,8 +165,28 @@ pub(crate) fn projects_report() {
                 continue;
             };
             let a = agents.entry(i).or_default();
+            let full_cmd = d["ProgramArguments"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| prog.to_string());
+            let base = Path::new(prog)
+                .file_name()
+                .map_or_default(|n| n.to_string_lossy().to_lowercase());
+            let generic_interp = matches!(base.as_str(), "sh" | "zsh" | "bash" | "env" | "node")
+                || base.starts_with("python");
             let alive = pids.get(label).is_some_and(|p| *p != "-")
-                || (!prog.is_empty() && procs.lines().any(|l| l.starts_with(prog)));
+                || (!full_cmd.is_empty()
+                    && if generic_interp {
+                        procs.lines().any(|l| l.starts_with(&full_cmd))
+                    } else {
+                        procs.lines().any(|l| l.starts_with(prog))
+                    });
             if alive {
                 a.0 += 1;
             } else {

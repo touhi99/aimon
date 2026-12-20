@@ -64,28 +64,91 @@ fn file_runs(path: &Path) -> Vec<(i64, i64)> {
     runs
 }
 
+fn agy_file_runs(path: &Path) -> Vec<(i64, i64)> {
+    let Ok(file) = File::open(path) else {
+        return vec![];
+    };
+    let mut runs = vec![];
+    let (mut start, mut last): (Option<i64>, Option<i64>) = (None, None);
+    let mut close = |start: Option<i64>, last: Option<i64>| {
+        if let (Some(s), Some(l)) = (start, last) {
+            if l > s {
+                runs.push((s, l));
+            }
+        }
+    };
+    for line in BufReader::new(file).lines().map_while(Result::ok) {
+        if !line.contains("\"created_at\"") {
+            continue;
+        }
+        let Ok(e) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let Some(ts) = e["created_at"]
+            .as_str()
+            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+            .map(|t| t.timestamp_millis())
+        else {
+            continue;
+        };
+        if e["type"] == "USER_INPUT" && e["source"] == "USER_EXPLICIT" {
+            close(start, last);
+            start = Some(ts);
+            last = None;
+        } else if e["type"] == "PLANNER_RESPONSE" {
+            last = Some(ts);
+        }
+    }
+    close(start, last);
+    runs
+}
+
+enum LogFormat {
+    Claude,
+    Antigravity,
+}
+
 fn run_lengths(from: NaiveDate) -> BTreeMap<NaiveDate, Vec<i64>> {
     let cutoff = SystemTime::now() - std::time::Duration::from_hours(24 * 7 * 9);
     let mut weeks: BTreeMap<NaiveDate, Vec<i64>> = BTreeMap::new();
-    let Ok(projects) = fs::read_dir(crate::db::home().join(".claude/projects")) else {
+    let mut sources: Vec<(std::path::PathBuf, i64, LogFormat)> = vec![];
+    if let Ok(projects) = fs::read_dir(crate::db::home().join(".claude/projects")) {
+        for (p, len) in projects
+            .flatten()
+            .filter_map(|p| fs::read_dir(p.path()).ok())
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+            .filter_map(|p| {
+                let m = fs::metadata(&p).ok()?;
+                (m.modified().ok()? > cutoff)
+                    .then(|| (p, i64::try_from(m.len()).unwrap_or(i64::MAX)))
+            })
+        {
+            sources.push((p, len, LogFormat::Claude));
+        }
+    }
+    for (_, _, p) in crate::scan::agy_transcripts() {
+        let Some(m) = fs::metadata(&p).ok() else {
+            continue;
+        };
+        if m.modified().is_ok_and(|t| t > cutoff) {
+            sources.push((
+                p,
+                i64::try_from(m.len()).unwrap_or(i64::MAX),
+                LogFormat::Antigravity,
+            ));
+        }
+    }
+    if sources.is_empty() {
         return weeks;
-    };
+    }
     let mut c = crate::db::open_db();
     let tx = c
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .expect("begin transaction");
-    for (f, len) in projects
-        .flatten()
-        .filter_map(|p| fs::read_dir(p.path()).ok())
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
-        .filter_map(|p| {
-            let m = fs::metadata(&p).ok()?;
-            (m.modified().ok()? > cutoff).then(|| (p, i64::try_from(m.len()).unwrap_or(i64::MAX)))
-        })
-    {
+    for (f, len, fmt) in sources {
         let key = f.to_string_lossy();
         let cached = tx
             .query_row(
@@ -96,7 +159,10 @@ fn run_lengths(from: NaiveDate) -> BTreeMap<NaiveDate, Vec<i64>> {
             .ok()
             .and_then(|t| serde_json::from_str::<Vec<(i64, i64)>>(&t).ok());
         let runs = cached.unwrap_or_else(|| {
-            let runs = file_runs(&f);
+            let runs = match fmt {
+                LogFormat::Claude => file_runs(&f),
+                LogFormat::Antigravity => agy_file_runs(&f),
+            };
             tx.execute(
                 "INSERT OR REPLACE INTO pacefile VALUES(?1,?2,?3)",
                 params![key, len, json!(runs).to_string()],

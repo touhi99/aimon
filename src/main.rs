@@ -6,6 +6,7 @@ mod net;
 mod pace;
 mod repos;
 mod scan;
+mod services;
 mod shell;
 mod snapshot;
 mod spend;
@@ -39,17 +40,23 @@ fn exit_quietly_on_closed_stdout() {
     }));
 }
 
-const USAGE: &str = "usage: aimon [today | by-project N | by-model N | month [N] | tokens [DAYS] | fails N | sessions DAY_TS | netdays N | commits PATH | logs | snapshot | trace | net | scan | log ...]\n       aimon usage | pace | projects | security | use <target> | config <claude_limits|ollama> <on|off> | config workspace <folder>";
+const USAGE: &str = "usage: aimon [today | by-project N | by-model N | month [N] | tokens [DAYS] | fails N | sessions DAY_TS | netdays N | commits PATH | logs | services | snapshot | trace | net | scan | log ...]\n       aimon usage | pace | projects | security | use <target> | config <claude_limits|agy_limits|ollama> <on|off> | config workspace <folder> | config scanner <executable|off> [hour]";
 
 fn main() {
     exit_quietly_on_closed_stdout();
-    let a: Vec<String> = std::env::args().collect();
+    let raw: Vec<String> = std::env::args().collect();
+    let no_scan = raw.iter().any(|x| x == "--no-scan");
+    let a: Vec<String> = raw.into_iter().filter(|x| x != "--no-scan").collect();
     if a.get(1).map(String::as_str) == Some("config") {
         config_cmd(&a);
         return;
     }
     if a.get(1).map(String::as_str) == Some("projects") {
         projects_report();
+        return;
+    }
+    if a.get(1).map(String::as_str) == Some("services") {
+        services::report();
         return;
     }
     if a.get(1).map(String::as_str) == Some("security") {
@@ -102,9 +109,11 @@ fn main() {
         return;
     }
     let mut c = open_db();
-    let (nf, nc) = scan(&mut c);
-    scan_inbox(&c);
-    eprintln!("scanned {nf} files, {nc} usage rows");
+    if !no_scan {
+        let (nf, nc) = scan(&mut c);
+        scan_inbox(&c);
+        eprintln!("scanned {nf} files, {nc} usage rows");
+    }
     let days: i64 = a.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
     match a.get(1).map(String::as_str) {
         Some("today") | None => report(&c, day_start(0), "project"),

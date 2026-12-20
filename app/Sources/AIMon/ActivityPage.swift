@@ -186,7 +186,7 @@ struct ActivityPage: View {
             if !recent && store.daySessions[day] == nil {
                 Text("Loading sessions…").font(.system(size: 13)).foregroundStyle(Color.hMut).padding(.vertical, 8)
             } else if list.isEmpty {
-                Text("No Claude Code sessions that day.").font(.system(size: 13)).foregroundStyle(Color.hMut).padding(.vertical, 8)
+                Text("No agent sessions that day.").font(.system(size: 13)).foregroundStyle(Color.hMut).padding(.vertical, 8)
             }
             VStack(spacing: 2) {
                 ForEach(list) { x in sessionRow(x) }
@@ -204,6 +204,7 @@ struct ActivityPage: View {
                     Text(x.project).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Color.hInk).lineLimit(1).frame(width: 150, alignment: .leading)
                     Text(Date(timeIntervalSince1970: TimeInterval(x.start)).formatted(.dateTime.hour().minute())).font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Color.hMut)
                     Text(Fmt.dur(x.start, x.end)).font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Color.hMut)
+                    if x.source == "antigravity" { Pill(text: "agy", tint: Color(hex: 0x38bdf8)) }
                     Spacer()
                     if x.errors > 0 { Pill(text: "\(x.errors) failed", tint: .hRose) }
                     Text("\(x.tools) tools").font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Color.hSoft).frame(width: 74, alignment: .trailing)

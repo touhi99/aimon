@@ -12,7 +12,7 @@ A Mac app that shows what coding agents and the services they build are doing ac
 - **Projects**: one card per git repository with commit days, its LaunchAgents and ports, push state and security
   findings.
 - **Network**: outbound connections per process and host.
-- **Activity**: Claude Code sessions, tool calls and failures.
+- **Activity**: Claude Code and Antigravity sessions, tool calls and failures.
 - **Spend**: tokens and estimated cost per project and model.
 - **Logs**: each LaunchAgent's log, with exit status and recent errors.
 - **Overview**: cards for what needs action, and 8-week trends.

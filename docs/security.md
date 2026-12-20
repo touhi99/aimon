@@ -5,3 +5,12 @@ A scanner can write `~/Library/Application Support/aimon/security.json`. The Pro
 ```json
 {"checked": "2026-11-17T09:00:00+01:00", "repos": [{"path": "/Users/name/code/app", "secrets": 0, "advisories": 2}]}
 ```
+
+To let AI Monitor run a scanner daily in the background (inheriting its folder permissions), point `scanner` at an executable:
+
+```
+aimon config scanner ~/.local/bin/my-scanner [hour]
+aimon config scanner off
+```
+
+The default hour is `9` (09:00 local time). Output is appended to `~/Library/Logs/dev/aimon-scanner.log`.

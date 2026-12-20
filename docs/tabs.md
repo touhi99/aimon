@@ -1,15 +1,19 @@
 # Menu bar and window
 
-The menu bar popover is the glance: a ring for the Claude plan's weekly use (API spend today when plan limits are off), cards for things to act on, and Open AI Monitor. A card appears for a stopped LaunchAgent, a plan limit at 85% or more, or a security finding. A click on a card opens the window at the page and project that shows it.
+The menu bar popover is the glance: a ring for the Claude plan's weekly use (or Antigravity's tokens today when Claude plan limits are off), cards for things to act on, and Open AI Monitor. A card appears for a stopped LaunchAgent, a plan limit at 85% or more, or a security finding. A click on a card opens the window at the page and project that shows it.
 
 The window holds the history and the detail. It is dark, with a sidebar, and shows a Dock icon while open. Each number lives on one page; Overview's figures link to theirs.
 
 ## Overview
 
-The plan ring, API spend this month, tokens in 7 days and failed tool calls in 24 hours, each a link to its page. Below, the attention cards and two cards for the last 8 weeks, from `aimon pace`:
+The plan ring, API spend this month, tokens in 7 days and failed tool calls in 24 hours, each a link to its page. Below, a live stack strip showing running local services, apps and model servers, the attention cards and two cards for the last 8 weeks, from `aimon pace`:
 
-- Agent works alone: the 90th percentile of run length, the time from a prompt to the agent's last reply before the next prompt, read from `~/.claude/projects`.
+- Agent works alone: the 90th percentile of run length, the time from a prompt to the agent's last reply before the next prompt, read from Claude Code and Antigravity session logs.
 - Projects kept alive: repositories with commits on 5 or more days in the last 28.
+
+## Live Apps
+
+A live topology map and card grid of every local dev app, LaunchAgent service, listening dev server and local model server (`oMLX`, `Ollama`, `LM Studio`), updated every 5 seconds while the window or popover is open via `aimon services`. Multi-port hosts (such as `dev.agents.host`) expand into individual services with loopback HTTP health latencies, dependency lines between apps, services and models, and one-click actions to open URLs, focus apps or jump to logs.
 
 ## Projects
 
@@ -27,11 +31,11 @@ Data sources:
 
 ## Spend
 
-Claude plan limits (5-hour session and weekly percentage), API spend per day with earlier months, tokens per day over 14 days, 90 days or a year, the 7-day split by model, and tokens and estimated API cost per project for 7 days: the top 6, then the rest on request. A click on a project shows its tokens per day. Ollama cloud spend is optional. Local models are counted as tokens.
+Antigravity usage (or Claude plan limits when enabled), API spend per day with earlier months, tokens per day over 14 days, 90 days or a year, the 7-day split by model, and tokens and estimated API cost per project for 7 days: the top 6, then the rest on request. A click on a project shows its tokens per day. Ollama cloud spend is optional. Local models are counted as tokens.
 
 ## Activity
 
-Claude Code activity from its session logs: failed tool calls per day for 7 days, 90 days or a year, split into command exits, blocked calls and tool errors; the tool mix of the last 24 hours; and the sessions of the selected day. A click on a day selects it and lists its sessions, loaded on demand for days older than a week; a click on a session shows its model, tools and failures with the command or file involved.
+Claude Code and Antigravity activity from their session logs: failed tool calls per day for 7 days, 90 days or a year, split into command exits, blocked calls and tool errors; the tool mix of the last 24 hours; and the sessions of the selected day. A click on a day selects it and lists its sessions, loaded on demand for days older than a week; a click on a session shows its model, tools and failures with the command or file involved.
 
 ## Network
 

@@ -1,18 +1,73 @@
+import AppKit
 import SwiftUI
 
 struct PlanRing: View {
     @ObservedObject var store: Store
-    var size: CGFloat = 150
+    var size: CGFloat = 148
 
     var body: some View {
         let l = store.snap?.limits
         let live = l?.source == "live"
         let week = live ? l?.weekly?.pct : nil
-        HouseRing(value: (week ?? 0) / 100, colors: (week ?? 0) >= 85 ? [Color.hOrange, Color.hRose] : [emerald, Color.hAmber], size: size, stroke: size / 11.5) {
+        let al = store.snap?.agy_limits
+        let agyActive = al?.source == "live" || al?.source == "stale"
+        let agyWeekRem = (!live && agyActive) ? (al?.weekly?.remaining_pct ?? al?.session?.remaining_pct) : nil
+        let agy = store.snap?.antigravity
+        let agyToday = agy?.today_tokens ?? 0
+        let agyWeek = agy?.week_tokens ?? 0
+        let ringValue: Double = if let week {
+            week / 100
+        } else if let agyWeekRem {
+            agyWeekRem / 100
+        } else if agyToday > 0 {
+            max(0.08, agy?.cache_hit ?? 0)
+        } else if agyWeek > 0 {
+            0.25
+        } else {
+            0
+        }
+        let ringColors: [Color] = if let week, week >= 85 {
+            [Color.hOrange, Color.hRose]
+        } else if week != nil {
+            [emerald, Color.hAmber]
+        } else if let agyWeekRem, agyWeekRem <= 15 {
+            [Color.hOrange, Color.hRose]
+        } else if let agyWeekRem, agyWeekRem <= 40 {
+            [Color.hAmber, Color.hOrange]
+        } else {
+            [emerald, Color.hSky]
+        }
+        let primary: String = if let week {
+            "\(Int(week.rounded()))%"
+        } else if let agyWeekRem {
+            "\(Int(agyWeekRem.rounded()))%"
+        } else if agyToday > 0 {
+            Fmt.tokens(agyToday)
+        } else if agyWeek > 0 {
+            Fmt.tokens(agyWeek)
+        } else {
+            Fmt.money(store.snap?.api.today ?? 0)
+        }
+        let caption: String = if week != nil {
+            size < 100 ? "week" : "plan this week"
+        } else if agyWeekRem != nil {
+            size < 100 ? "wk left" : "weekly left"
+        } else if agyToday > 0 {
+            "agy today"
+        } else if agyWeek > 0 {
+            "agy 7d"
+        } else {
+            "API today"
+        }
+        HouseRing(value: ringValue, colors: ringColors, size: size, stroke: size / 11.5) {
             VStack(spacing: 1) {
-                Text(week.map { "\(Int($0.rounded()))%" } ?? Fmt.money(store.snap?.api.today ?? 0))
-                    .font(.system(size: size * 0.22, weight: .semibold)).monospacedDigit().foregroundStyle(Color.hInk)
-                Text(week == nil ? "API today" : size < 100 ? "week" : "plan this week").font(.system(size: max(11, size * 0.08))).foregroundStyle(Color.hMut)
+                Text(primary)
+                    .font(.system(size: size * 0.22, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.hInk)
+                Text(caption)
+                    .font(.system(size: max(10.5, size * 0.08)))
+                    .foregroundStyle(Color.hMut)
             }
         }
     }
@@ -25,20 +80,34 @@ struct AlertCard: View {
     var body: some View {
         let tint = a.level == .red ? Color.hRose : Color.hOrange
         Button { action?() } label: {
-            HStack(spacing: 14) {
-                Circle().fill(tint).frame(width: 10, height: 10).shadow(color: tint, radius: 6)
+            HStack(spacing: 12) {
+                StatusDot(color: tint, size: 8, glowing: true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(a.text).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.hInk)
-                    if !a.detail.isEmpty { Text(a.detail).font(.system(size: 13)).foregroundStyle(Color.hMut).lineLimit(1) }
+                    Text(a.text)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color.hInk)
+                    if !a.detail.isEmpty {
+                        Text(a.detail)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color.hMut)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
-                if action != nil { Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.hMut) }
+                if action != nil {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color.hMut)
+                }
             }
-            .padding(.horizontal, 16).padding(.vertical, 13)
+            .padding(.horizontal, 15)
+            .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(LinearGradient(colors: [tint.opacity(0.14), tint.opacity(0.03)], startPoint: .leading, endPoint: .trailing),
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(tint.opacity(0.35), lineWidth: 1))
+            .background(
+                LinearGradient(colors: [tint.opacity(0.15), tint.opacity(0.04)], startPoint: .leading, endPoint: .trailing),
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(tint.opacity(0.35), lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -51,12 +120,12 @@ private struct Bars: View {
 
     var body: some View {
         let top = CGFloat(max(values.compactMap { $0 }.max() ?? 1, 1))
-        HStack(alignment: .bottom, spacing: 5) {
+        HStack(alignment: .bottom, spacing: 6) {
             ForEach(Array(values.enumerated()), id: \.offset) { i, v in
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(LinearGradient(colors: [color, color.opacity(0.35)], startPoint: .top, endPoint: .bottom))
-                    .opacity(v == nil ? 0 : i == values.count - 1 ? 1 : 0.7)
-                    .frame(height: v.map { max(5, 70 * CGFloat($0) / top) } ?? 5)
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(LinearGradient(colors: [color, color.opacity(0.28)], startPoint: .top, endPoint: .bottom))
+                    .opacity(v == nil ? 0 : i == values.count - 1 ? 1 : 0.65)
+                    .frame(height: v.map { max(6, 70 * CGFloat($0) / top) } ?? 6)
                     .frame(maxWidth: .infinity)
             }
         }
@@ -76,37 +145,154 @@ struct OverviewView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             hero
-            ForEach(store.attention) { a in AlertCard(a: a) { go(a.page, a.project) } }
+            if let sv = store.services, !sv.nodes.isEmpty {
+                liveStack(sv)
+            }
+            if !store.attention.isEmpty {
+                VStack(spacing: 10) {
+                    ForEach(store.attention) { a in AlertCard(a: a) { go(a.page, a.project) } }
+                }
+            }
             if let p = store.pace { pace(p) }
         }
     }
 
     private var hero: some View {
-        HStack(spacing: 28) {
-            Button { go(0) } label: { PlanRing(store: store).contentShape(Circle()) }.buttonStyle(.plain)
+        HStack(spacing: 26) {
+            Button { go(0) } label: { PlanRing(store: store, size: 138).contentShape(Circle()) }
+                .buttonStyle(.plain)
             HStack(spacing: 12) {
-                stat("API this month", Fmt.money(store.snap?.api.month ?? 0), page: 0)
-                stat("Tokens, 7 days", store.snap.map { Fmt.tokens($0.daily_tokens.suffix(7).reduce(0, +)) } ?? "–", page: 0)
-                stat("Failed tool calls, 24 h", store.trace.map { "\($0.errors_24h)" } ?? "–", page: 1)
+                stat(
+                    "API this month",
+                    Fmt.money(store.snap?.api.month ?? 0),
+                    icon: "dollarsign.circle.fill",
+                    tint: .hAmber,
+                    page: 0
+                )
+                stat(
+                    "Tokens · 7 days",
+                    store.snap.map { Fmt.tokens($0.daily_tokens.suffix(7).reduce(0, +)) } ?? "–",
+                    icon: "sparkles",
+                    tint: emerald,
+                    page: 0
+                )
+                let errs = store.trace?.errors_24h ?? 0
+                stat(
+                    "Tool errors · 24h",
+                    store.trace.map { "\($0.errors_24h)" } ?? "–",
+                    icon: errs > 0 ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
+                    tint: errs > 0 ? .hRose : .hSky,
+                    page: 1
+                )
             }
         }
-        .padding(22).frame(maxWidth: .infinity, alignment: .leading).housePanel()
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .housePanel(20)
     }
 
-    private func stat(_ label: String, _ value: String, page: Int) -> some View {
-        Button { go(page) } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(label).font(.system(size: 12.5)).foregroundStyle(Color.hMut).lineLimit(1)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.hMut)
+    private func liveStack(_ data: ServicesData) -> some View {
+        let active = data.nodes.filter { $0.status == "down" || $0.status == "degraded" || $0.status == "up" }
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                HStack(spacing: 8) {
+                    StatusDot(color: data.summary.down > 0 ? .hRose : emerald, size: 7, glowing: true)
+                    Text("Live Dev Stack")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(Color.hInk)
+                    Pill(
+                        text: "\(data.summary.up) up",
+                        tint: emerald
+                    )
+                    if data.summary.down > 0 {
+                        Pill(text: "\(data.summary.down) down", tint: .hRose)
+                    }
+                    if data.summary.infra_up > 0 {
+                        Pill(text: "\(data.summary.infra_up) local model\(data.summary.infra_up == 1 ? "" : "s")", tint: .hViolet)
+                    }
                 }
-                Text(value).font(.system(size: 26, weight: .semibold)).monospacedDigit().foregroundStyle(Color.hInk)
+                Spacer()
+                ActionChip(label: "Open Topology Map", icon: "point.3.connected.trianglepath.dotted", tint: .hSky) {
+                    go(7)
+                }
             }
-            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 165), spacing: 10)], spacing: 10) {
+                ForEach(active.prefix(12)) { node in
+                    liveChip(node)
+                }
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .housePanel(18)
+    }
+
+    private func liveChip(_ node: ServiceNode) -> some View {
+        let tint: Color = node.status == "down" ? .hRose : node.status == "degraded" ? .hOrange : node.group == "infra" ? .hViolet : node.group == "app" ? .hSky : emerald
+        return Button {
+            if let urlStr = node.url, node.status == "up", let url = URL(string: urlStr) {
+                NSWorkspace.shared.open(url)
+            } else if let appPath = node.app_path, FileManager.default.fileExists(atPath: appPath) {
+                NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: appPath), configuration: NSWorkspace.OpenConfiguration())
+            } else {
+                go(7)
+            }
+        } label: {
+            HStack(spacing: 8) {
+                StatusDot(color: tint, size: 6, glowing: node.status == "up" || node.status == "down")
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(node.name)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Color.hInk)
+                        .lineLimit(1)
+                    Text(node.port.map { ":\(String($0))" } ?? (node.group == "app" ? "app" : node.status))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Color.hMut)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if let ms = node.latency_ms {
+                    Text("\(ms)ms")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(Color.hMut)
+                }
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(tint.opacity(0.24), lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(node.url ?? node.detail)
+    }
+
+    private func stat(_ label: String, _ value: String, icon: String, tint: Color, page: Int) -> some View {
+        Button { go(page) } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: icon)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(tint)
+                    Text(label)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.hMut)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Color.hMut)
+                }
+                Text(value)
+                    .font(.system(size: 26, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.hInk)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .hoverRow()
-            .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.hLine, lineWidth: 1))
+            .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.hLine, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
@@ -120,7 +306,12 @@ struct OverviewView: View {
             .help("90th percentile of time from a prompt to the agent's last reply")
             Button { go(3) } label: {
                 card("Projects kept alive", "\(p.maintained) / \(p.projects_total)", .hInk) {
-                    HouseRing(value: Double(p.maintained) / Double(max(p.projects_total, 1)), colors: [emerald, emerald], size: 62, stroke: 8) { EmptyView() }
+                    HouseRing(
+                        value: Double(p.maintained) / Double(max(p.projects_total, 1)),
+                        colors: [emerald, .hSky],
+                        size: 62,
+                        stroke: 8
+                    ) { EmptyView() }
                         .frame(maxWidth: .infinity, minHeight: 70, alignment: .bottomLeading)
                 }
                 .contentShape(Rectangle())
@@ -132,10 +323,12 @@ struct OverviewView: View {
 
     private func card<C: View>(_ label: String, _ value: String, _ tint: Color, @ViewBuilder chart: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(label).font(.system(size: 13)).foregroundStyle(Color.hMut)
-            Text(value).font(.system(size: 30, weight: .semibold)).monospacedDigit().foregroundStyle(tint)
+            Text(label).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Color.hMut)
+            Text(value).font(.system(size: 28, weight: .semibold)).monospacedDigit().foregroundStyle(tint)
             chart()
         }
-        .padding(18).frame(maxWidth: .infinity, alignment: .leading).housePanel()
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .housePanel(18)
     }
 }

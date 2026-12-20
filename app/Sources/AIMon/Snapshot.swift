@@ -1,12 +1,33 @@
 import Foundation
 
 struct Snapshot: Codable {
-    struct Limit: Codable { var pct: Double?; var resets_at: String? }
+    struct Limit: Codable { var pct: Double?; var remaining_pct: Double?; var resets_at: String? }
     struct Limits: Codable {
         var source: String
         var fetched: Int?
         var session: Limit?
         var weekly: Limit?
+    }
+    struct AgyBucket: Codable, Identifiable {
+        var id: String
+        var name: String
+        var window: String
+        var pct: Double
+        var remaining_pct: Double
+        var resets_at: String?
+    }
+    struct AgyGroup: Codable, Identifiable {
+        var name: String
+        var description: String?
+        var buckets: [AgyBucket]
+        var id: String { name }
+    }
+    struct AgyLimits: Codable {
+        var source: String
+        var fetched: Int?
+        var session: Limit?
+        var weekly: Limit?
+        var groups: [AgyGroup]?
     }
     struct API: Codable {
         struct App: Codable, Identifiable { var name: String; var cost: Double; var tokens: Int; var id: String { name } }
@@ -20,6 +41,7 @@ struct Snapshot: Codable {
     struct Named: Codable, Identifiable { var name: String; var tokens: Int; var cost: Double?; var kind: String?; var daily: [Int]?; var id: String { name + (kind ?? "") } }
     var generated: Int
     var limits: Limits
+    var agy_limits: AgyLimits?
     struct OllamaLimits: Codable {
         var source: String
         var first: String?
@@ -32,11 +54,48 @@ struct Snapshot: Codable {
     var ollama_limits: OllamaLimits
     var api: API
     var claude: Claude
+    var antigravity: Claude?
+    var cache_hit: Double?
     var ollama: Ollama
     var hourly: [Hour]
     var daily_tokens: [Int]
     var projects: [Named]
     var models: [Named]
+}
+
+struct ServiceNode: Codable, Identifiable, Equatable {
+    var id: String
+    var name: String
+    var group: String
+    var kind: String
+    var status: String
+    var port: Int?
+    var ports: [Int]
+    var url: String?
+    var health: String?
+    var latency_ms: Int?
+    var label: String?
+    var pid: Int?
+    var mem_mb: Int?
+    var uptime: String?
+    var app_path: String?
+    var project: String?
+    var detail: String
+    var depends_on: [String]
+}
+
+struct ServiceSummary: Codable, Equatable {
+    var up: Int
+    var down: Int
+    var degraded: Int
+    var idle: Int
+    var infra_up: Int
+}
+
+struct ServicesData: Codable, Equatable {
+    var generated: Int
+    var nodes: [ServiceNode]
+    var summary: ServiceSummary
 }
 
 struct TraceDays: Codable { var daily: [TraceDay] }
@@ -86,7 +145,7 @@ struct TraceFail: Codable, Identifiable {
 }
 struct TraceSession: Codable, Identifiable {
     var fails: [TraceFail]
-    var id: String; var project: String; var model: String
+    var id: String; var source: String?; var project: String; var model: String
     var start: Int; var end: Int; var tokens: Int; var calls: Int; var tools: Int; var errors: Int
     var top: [TraceTool]
 }
@@ -152,6 +211,28 @@ struct PaceData: Codable {
 }
 
 enum Fmt {
+    private static let isoFrac: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private static let isoPlain = ISO8601DateFormatter()
+    private static let dayFmt: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+    private static let resetFmt: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "EEE HH:mm"
+        return f
+    }()
+
+    static func parseDay(_ s: String) -> Date? { dayFmt.date(from: s) }
+    static func parseISO(_ s: String) -> Date? { isoFrac.date(from: s) ?? isoPlain.date(from: s) }
+    static func todayStamp() -> String { dayFmt.string(from: Date()) }
+
     static func bytes(_ n: Int) -> String {
         let f = Double(n)
         if f >= 1e9 { return String(format: "%.1f GB", f / 1e9) }
@@ -187,16 +268,12 @@ enum Fmt {
         return "\(n)"
     }
     static func resets(_ iso: String?) -> String {
-        guard let iso else { return "" }
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        guard let d = f.date(from: iso) ?? ISO8601DateFormatter().date(from: iso) else { return "" }
+        guard let iso, let d = parseISO(iso) else { return "" }
         let s = Int(d.timeIntervalSinceNow)
         if s <= 0 { return "resetting" }
         if s < 3600 { return "resets in \(s / 60)m" }
         if s < 86400 { return "resets in \(s / 3600)h \((s % 3600) / 60)m" }
-        let df = DateFormatter(); df.dateFormat = "EEE HH:mm"
-        return "resets " + df.string(from: d)
+        return "resets " + resetFmt.string(from: d)
     }
 }
 
@@ -220,10 +297,29 @@ final class Store: ObservableObject {
     @Published var projects: ProjData?
     @Published var usage: UseData?
     @Published var pace: PaceData?
+    @Published var services: ServicesData?
+    @Published var lastRefresh: Date?
+    @Published var isRefreshing = false
+
     private var usageAt = Date.distantPast
-    var trackedApps: Set<String> { Set(usage?.rows.flatMap { $0.apps } ?? []) }
+    private var trackedAppsCache: Set<String> = []
+    var trackedApps: Set<String> { trackedAppsCache }
     var onChange: (() -> Void)?
+    var isUIVisible: Bool = false {
+        didSet {
+            if isUIVisible && !oldValue {
+                refreshServices()
+                refresh(forceFull: true)
+            }
+        }
+    }
+
     private var timer: Timer?
+    private var liveTimer: Timer?
+    private var scannerTimer: Timer?
+    private var scannerRunning = false
+    private var pendingTime: [String: Int] = [:]
+    private var lastTimeFlush = Date()
 
     private var binary: String {
         if let r = Bundle.main.resourcePath, FileManager.default.isExecutableFile(atPath: r + "/aimon") { return r + "/aimon" }
@@ -234,14 +330,90 @@ final class Store: ObservableObject {
         let bin = binary
         Task.detached {
             _ = Store.run(bin, ["config", key, "on"])
-            await MainActor.run { self.refresh() }
+            await MainActor.run { self.refresh(forceFull: true) }
+        }
+    }
+
+    func disable(_ key: String) {
+        let bin = binary
+        Task.detached {
+            _ = Store.run(bin, ["config", key, "off"])
+            await MainActor.run { self.refresh(forceFull: true) }
         }
     }
 
     func start() {
-        refresh()
+        refresh(forceFull: true)
+        refreshServices()
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+            Task { @MainActor in self?.refresh(forceFull: false) }
+        }
+        liveTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.isUIVisible else { return }
+                self.refreshServices()
+            }
+        }
+    }
+
+    func startScanner() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            self?.maybeRunScanner()
+        }
+        scannerTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.maybeRunScanner() }
+        }
+    }
+
+    func maybeRunScanner() {
+        guard !scannerRunning else { return }
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+        let appSupport = home.appendingPathComponent("Library/Application Support/aimon")
+        guard let data = try? Data(contentsOf: appSupport.appendingPathComponent("config.json")),
+              let cfg = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let scanner = cfg["scanner"] as? String, !scanner.isEmpty,
+              fm.isExecutableFile(atPath: scanner) else { return }
+        let hour = (cfg["scanner_hour"] as? Int) ?? 9
+        let now = Date()
+        guard Calendar.current.component(.hour, from: now) >= hour else { return }
+        let today = Fmt.todayStamp()
+        let stampURL = appSupport.appendingPathComponent("scanner-last")
+        if let last = try? String(contentsOf: stampURL, encoding: .utf8),
+           last.trimmingCharacters(in: .whitespacesAndNewlines) == today {
+            return
+        }
+        scannerRunning = true
+        try? today.write(to: stampURL, atomically: true, encoding: .utf8)
+        Task.detached(priority: .utility) {
+            let logDir = home.appendingPathComponent("Library/Logs/dev")
+            try? FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+            let logURL = logDir.appendingPathComponent("aimon-scanner.log")
+            if !FileManager.default.fileExists(atPath: logURL.path) {
+                FileManager.default.createFile(atPath: logURL.path, contents: nil)
+            }
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: scanner)
+            p.currentDirectoryURL = home
+            let fh = try? FileHandle(forWritingTo: logURL)
+            fh?.seekToEndOfFile()
+            if let fh {
+                let header = "\n=== \(ISO8601DateFormatter().string(from: Date())) \(scanner) ===\n"
+                fh.write(Data(header.utf8))
+                p.standardOutput = fh
+                p.standardError = fh
+            }
+            do {
+                try p.run()
+                p.waitUntilExit()
+            } catch {
+                fh?.write(Data("failed to run scanner: \(error)\n".utf8))
+            }
+            try? fh?.close()
+            await MainActor.run {
+                self.scannerRunning = false
+                self.refresh(forceFull: true)
+            }
         }
     }
 
@@ -250,7 +422,8 @@ final class Store: ObservableObject {
         if monthBack == 0 { month = nil; return }
         let bin = binary, n = monthBack
         Task.detached {
-            if let data = Store.run(bin, ["month", "\(n)"]), let m = try? JSONDecoder().decode(MonthView.self, from: data) {
+            if let data = Store.run(bin, ["month", "\(n)", "--no-scan"]),
+               let m = try? JSONDecoder().decode(MonthView.self, from: data) {
                 await MainActor.run { if self.monthBack == n { self.month = m } }
             }
         }
@@ -261,7 +434,7 @@ final class Store: ObservableObject {
         if n == 14 { tokenHistory = nil; return }
         let bin = binary
         Task.detached {
-            guard let data = Store.run(bin, ["tokens", "\(n)"]),
+            guard let data = Store.run(bin, ["tokens", "\(n)", "--no-scan"]),
                   let h = try? JSONDecoder().decode(TokenHistory.self, from: data) else { return }
             await MainActor.run { if self.tokenDays == n { self.tokenHistory = h.daily } }
         }
@@ -278,21 +451,23 @@ final class Store: ObservableObject {
     func setFailDays(_ n: Int) {
         failDays = n
         if n == 7 { failHistory = nil; return }
-        fetch(["fails", "\(n)"], TraceDays.self) { if self.failDays == n { self.failHistory = $0.daily } }
+        fetch(["fails", "\(n)", "--no-scan"], TraceDays.self) { if self.failDays == n { self.failHistory = $0.daily } }
     }
 
     func loadSessions(_ day: Int) {
         guard daySessions[day] == nil else { return }
-        fetch(["sessions", "\(day)"], DaySessions.self) { self.daySessions[day] = $0.sessions }
+        if daySessions.count > 24 { daySessions.removeAll() }
+        fetch(["sessions", "\(day)", "--no-scan"], DaySessions.self) { self.daySessions[day] = $0.sessions }
     }
 
     func setNetDays(_ n: Int) {
         netDays = n
         if n == 1 { netHistory = nil; return }
-        fetch(["netdays", "\(n)"], NetHistory.self) { if self.netDays == n { self.netHistory = $0 } }
+        fetch(["netdays", "\(n)", "--no-scan"], NetHistory.self) { if self.netDays == n { self.netHistory = $0 } }
     }
 
     func loadCommits(_ path: String) {
+        if commitYears.count > 24 { commitYears.removeAll() }
         fetch(["commits", path], CommitYear.self) { self.commitYears[path] = $0 }
     }
 
@@ -302,37 +477,98 @@ final class Store: ObservableObject {
     }
 
     func recordTime(_ key: String, _ secs: Int) {
-        let bin = binary
-        Task.detached { _ = Store.run(bin, ["time", key, String(secs)]) }
+        pendingTime[key, default: 0] += secs
+        if Date().timeIntervalSince(lastTimeFlush) >= 60 {
+            flushPendingTime()
+        }
     }
 
-    nonisolated private static func run(_ bin: String, _ args: [String]) -> Data? {
+    func flushPendingTime() {
+        guard !pendingTime.isEmpty else { return }
+        let batch = pendingTime
+        pendingTime.removeAll()
+        lastTimeFlush = Date()
+        let bin = binary
+        Task.detached {
+            for (key, secs) in batch where secs > 0 {
+                _ = Store.run(bin, ["time", key, String(min(secs, 600))])
+            }
+        }
+    }
+
+    nonisolated private static func run(_ bin: String, _ args: [String], timeout: TimeInterval = 25) -> Data? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: bin)
         p.arguments = args
         let out = Pipe()
-        p.standardOutput = out
         let err = Pipe()
+        p.standardOutput = out
         p.standardError = err
         guard (try? p.run()) != nil else { return nil }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        let errData = err.fileHandleForReading.readDataToEndOfFile()
+
+        let group = DispatchGroup()
+        var outData = Data()
+        var errData = Data()
+        group.enter()
+        DispatchQueue.global(qos: .utility).async {
+            outData = out.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+        group.enter()
+        DispatchQueue.global(qos: .utility).async {
+            errData = err.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+
+        let waiter = DispatchWorkItem {
+            if p.isRunning { p.terminate() }
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: waiter)
         p.waitUntilExit()
+        waiter.cancel()
+        _ = group.wait(timeout: .now() + 2)
+
         if p.terminationStatus != 0 {
             let stamp = ISO8601DateFormatter().string(from: Date())
             FileHandle.standardError.write(Data("\(stamp) aimon \(args.joined(separator: " ")) exited \(p.terminationStatus)\n".utf8) + errData)
         }
-        return data
+        return outData
     }
 
     private var refreshing = false
+    private var servicesRefreshing = false
 
-    func refresh() {
-        guard !refreshing else { return }
-        refreshing = true
+    func refreshServices() {
+        guard !servicesRefreshing else { return }
+        servicesRefreshing = true
         let bin = binary
         Task.detached {
-            defer { Task { @MainActor in self.refreshing = false } }
+            defer { Task { @MainActor in self.servicesRefreshing = false } }
+            guard let data = Store.run(bin, ["services"], timeout: 10),
+                  let parsed = try? JSONDecoder().decode(ServicesData.self, from: data) else { return }
+            await MainActor.run {
+                if self.services != parsed {
+                    self.services = parsed
+                    self.onChange?()
+                }
+            }
+        }
+    }
+
+    func refresh(forceFull: Bool = true) {
+        guard !refreshing else { return }
+        refreshing = true
+        isRefreshing = true
+        let bin = binary
+        let full = forceFull || isUIVisible || logs == nil || trace == nil || net == nil
+        Task.detached {
+            defer {
+                Task { @MainActor in
+                    self.refreshing = false
+                    self.isRefreshing = false
+                    self.lastRefresh = Date()
+                }
+            }
             do {
                 let s = try JSONDecoder().decode(Snapshot.self, from: Store.run(bin, ["snapshot"]) ?? Data())
                 await MainActor.run { self.snap = s; self.error = nil; self.onChange?() }
@@ -341,17 +577,30 @@ final class Store: ObservableObject {
             }
             let p = Store.run(bin, ["projects"]).flatMap { try? JSONDecoder().decode(ProjData.self, from: $0) }
             await MainActor.run { if let p { self.projects = p; self.onChange?() } }
-            if await MainActor.run(body: { Date().timeIntervalSince(self.usageAt) > 300 }) {
+            if await MainActor.run(body: { Date().timeIntervalSince(self.usageAt) > 300 || self.usage == nil }) {
                 let u = Store.run(bin, ["usage"]).flatMap { try? JSONDecoder().decode(UseData.self, from: $0) }
-                await MainActor.run { if let u { self.usage = u; self.usageAt = Date() } }
+                await MainActor.run {
+                    if let u {
+                        self.usage = u
+                        self.trackedAppsCache = Set(u.rows.flatMap { $0.apps })
+                        self.usageAt = Date()
+                    }
+                }
                 let pc = Store.run(bin, ["pace"]).flatMap { try? JSONDecoder().decode(PaceData.self, from: $0) }
                 await MainActor.run { if let pc { self.pace = pc } }
             }
-            let lg = Store.run(bin, ["logs"]).flatMap { try? JSONDecoder().decode(LogData.self, from: $0) }
-            await MainActor.run { if let lg { self.logs = lg } }
-            let n = Store.run(bin, ["net"]).flatMap { try? JSONDecoder().decode(NetData.self, from: $0) }
-            let t = Store.run(bin, ["trace"]).flatMap { try? JSONDecoder().decode(TraceData.self, from: $0) }
-            await MainActor.run { if let n { self.net = n }; if let t { self.trace = t } }
+            if full {
+                let sv = Store.run(bin, ["services"], timeout: 10).flatMap { try? JSONDecoder().decode(ServicesData.self, from: $0) }
+                let lg = Store.run(bin, ["logs"]).flatMap { try? JSONDecoder().decode(LogData.self, from: $0) }
+                let n = Store.run(bin, ["net", "--no-scan"]).flatMap { try? JSONDecoder().decode(NetData.self, from: $0) }
+                let t = Store.run(bin, ["trace", "--no-scan"]).flatMap { try? JSONDecoder().decode(TraceData.self, from: $0) }
+                await MainActor.run {
+                    if let sv, self.services != sv { self.services = sv; self.onChange?() }
+                    if let lg { self.logs = lg }
+                    if let n { self.net = n }
+                    if let t { self.trace = t }
+                }
+            }
         }
     }
 }

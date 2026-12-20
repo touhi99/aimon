@@ -213,24 +213,25 @@ pub(crate) fn month_report(c: &Connection, back: i64) {
         usize::try_from((next - first).num_days()).expect("next month starts after this one");
     let mut daily = vec![0f64; ndays];
     let mut by: HashMap<String, (f64, i64)> = HashMap::new();
-    let mut st = c.prepare("SELECT ts, source, model, inp, out, cread, cw5, cw1, cost_override FROM calls WHERE kind='api' AND ts>=? AND ts<?").expect("prepare query");
+    let mut st = c.prepare("SELECT ts, source, project, model, inp, out, cread, cw5, cw1, cost_override FROM calls WHERE kind='api' AND ts>=? AND ts<?").expect("prepare query");
     let rows = st
         .query_map([t0, t1], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
-                r.get::<_, i64>(3)?,
+                r.get::<_, String>(3)?,
                 r.get::<_, i64>(4)?,
                 r.get::<_, i64>(5)?,
                 r.get::<_, i64>(6)?,
                 r.get::<_, i64>(7)?,
-                r.get::<_, Option<f64>>(8)?,
+                r.get::<_, i64>(8)?,
+                r.get::<_, Option<f64>>(9)?,
             ))
         })
         .expect("run query");
     let mut total = 0.0;
-    for (ts, src, m, i, o, cr, w5, w1, over) in rows.flatten() {
+    for (ts, src, proj, m, i, o, cr, w5, w1, over) in rows.flatten() {
         let cost = over
             .or_else(|| cost_of(&prices, &m, i, o, cr, w5, w1))
             .unwrap_or(0.0);
@@ -239,7 +240,8 @@ pub(crate) fn month_report(c: &Connection, back: i64) {
             .min(ndays - 1);
         daily[di] += cost;
         total += cost;
-        let e = by.entry(src).or_insert((0.0, 0));
+        let app = if src == "log" { proj } else { src };
+        let e = by.entry(app).or_insert((0.0, 0));
         e.0 += cost;
         e.1 += i + o + cr + w5 + w1;
     }
