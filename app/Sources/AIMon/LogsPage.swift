@@ -118,11 +118,7 @@ struct LogsPage: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                LinearGradient(colors: [Color(hex: 0x17171a), Color(hex: 0x121214)], startPoint: .top, endPoint: .bottom),
-                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-            )
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(on ? emerald.opacity(0.7) : Color.hLine, lineWidth: on ? 1.5 : 1))
+            .housePanel(16, accent: on ? emerald : nil)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -188,7 +184,6 @@ struct LogsPage: View {
             Text(s.path).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Color.hMut).textSelection(.enabled)
         }
         .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(hex: 0x141417), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(emerald.opacity(0.35), lineWidth: 1))
+        .housePanel(18, accent: emerald)
     }
 }

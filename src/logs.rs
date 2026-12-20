@@ -148,6 +148,13 @@ fn dated(lines: Vec<(i64, String)>, marks: &[Mark], now: i64) -> Vec<Value> {
 
 fn is_error(line: &str) -> bool {
     let l = line.to_lowercase();
+    if l.contains("0 errors")
+        || l.contains("0 error")
+        || l.contains("errors: 0")
+        || l.contains("errors=0")
+    {
+        return false;
+    }
     [
         "error",
         "exception",
@@ -175,7 +182,7 @@ fn launchd_state() -> HashMap<String, (Option<i64>, i64)> {
 }
 
 pub fn report() {
-    let c = crate::db::open_db();
+    let mut c = crate::db::open_db();
     let now = Local::now().timestamp();
     let (_, repos) = crate::repos::workspace_repos();
     let state = launchd_state();
@@ -184,14 +191,22 @@ pub fn report() {
         println!("{}", json!({ "dir": log_dir(), "services": out }));
         return;
     };
-    for e in rd.flatten() {
-        if e.path().extension().is_none_or(|x| x != "plist") {
-            continue;
-        }
-        let Ok(d) = serde_json::from_str::<Value>(&crate::shell::out_of(
+    let plists: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "plist"))
+        .collect();
+    let parsed = crate::shell::par_map(&plists, |p| {
+        serde_json::from_str::<Value>(&crate::shell::out_of(
             "plutil",
-            &["-convert", "json", "-o", "-", &e.path().to_string_lossy()],
-        )) else {
+            &["-convert", "json", "-o", "-", &p.to_string_lossy()],
+        ))
+    });
+    let tx = c
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .expect("begin transaction");
+    for d in parsed {
+        let Ok(d) = d else {
             continue;
         };
         let Some(label) = d["Label"].as_str() else {
@@ -236,8 +251,8 @@ pub fn report() {
         let down = kind == "always" && pid.is_none();
         let key = path.to_string_lossy().to_string();
         let size = i64::try_from(meta.as_ref().map_or(0, std::fs::Metadata::len)).unwrap_or(0);
-        update_marks(&c, &key, size, pid, now);
-        let ms = marks(&c, &key);
+        update_marks(&tx, &key, size, pid, now);
+        let ms = marks(&tx, &key);
         let tracked = ms.iter().find(|m| m.base).map(|m| m.ts);
         let lines = dated(tail(&path), &ms, now);
         let recent: Vec<i64> = lines
@@ -254,6 +269,7 @@ pub fn report() {
             "errors": recent.len(), "last_error": recent.iter().max(), "tracked": tracked, "lines": lines,
         }));
     }
+    tx.commit().expect("commit transaction");
     out.sort_by_key(|s| {
         (
             s["down"] != true && (s["pid"] != Value::Null || s["status"] == 0),

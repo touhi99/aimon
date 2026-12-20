@@ -41,6 +41,8 @@ pub(crate) fn is_known(host: &str) -> bool {
         "icloud.com",
         "apple-dns.net",
         "google.com",
+        "googleapis.com",
+        "antigravity.google",
         "1e100.net",
         "googleusercontent.com",
         "gstatic.com",
@@ -69,7 +71,12 @@ pub(crate) fn is_private(ip: &str) -> bool {
 }
 
 pub(crate) fn pid_label(c: &Connection, pid: &str, base: &str) -> String {
-    if !(base == "claude" || base == "node" || base == "ollama" || base.starts_with("python")) {
+    if !(base == "claude"
+        || base == "agy"
+        || base == "node"
+        || base == "ollama"
+        || base.starts_with("python"))
+    {
         return base.to_string();
     }
     if let Ok(l) = c.query_row(
@@ -102,20 +109,24 @@ pub(crate) fn pid_label(c: &Connection, pid: &str, base: &str) -> String {
 }
 
 pub(crate) fn is_ai_proc(n: &str) -> bool {
-    ["claude", "ollama", "python", "node", "aimon"]
-        .iter()
-        .any(|a| n.starts_with(a))
+    [
+        "claude",
+        "agy",
+        "antigravity",
+        "language_server",
+        "ollama",
+        "python",
+        "node",
+        "aimon",
+    ]
+    .iter()
+    .any(|a| n.starts_with(a))
 }
 
 pub(crate) fn net_report(c: &Connection) {
     use serde_json::json;
     let now = Local::now().timestamp();
-    c.execute(
-        "DELETE FROM pidlabel WHERE rowid IN (SELECT rowid FROM pidlabel LIMIT -1 OFFSET 400)",
-        [],
-    )
-    .ok();
-    if let Ok(o) = std::process::Command::new("nettop")
+    let nettop_out = std::process::Command::new("nettop")
         .args([
             "-P",
             "-n",
@@ -127,7 +138,20 @@ pub(crate) fn net_report(c: &Connection) {
             "bytes_in,bytes_out",
         ])
         .output()
-    {
+        .ok();
+    let tx = rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)
+        .expect("begin transaction");
+    tx.execute(
+        "DELETE FROM pidlabel WHERE rowid IN (SELECT rowid FROM pidlabel ORDER BY rowid DESC LIMIT -1 OFFSET 400)",
+        [],
+    )
+    .ok();
+    tx.execute(
+        "DELETE FROM rdns WHERE rowid IN (SELECT rowid FROM rdns ORDER BY rowid DESC LIMIT -1 OFFSET 1000)",
+        [],
+    )
+    .ok();
+    if let Some(o) = nettop_out {
         for l in String::from_utf8_lossy(&o.stdout).lines().skip(1) {
             let f: Vec<&str> = l.split(',').collect();
             if f.len() < 3 {
@@ -136,7 +160,7 @@ pub(crate) fn net_report(c: &Connection) {
             let (Ok(bi), Ok(bo)) = (f[1].parse::<i64>(), f[2].parse::<i64>()) else {
                 continue;
             };
-            let prev: Option<(i64, i64)> = c
+            let prev: Option<(i64, i64)> = tx
                 .query_row("SELECT bin, bout FROM netprev WHERE k=?", [f[0]], |r| {
                     Ok((r.get(0)?, r.get(1)?))
                 })
@@ -148,28 +172,34 @@ pub(crate) fn net_report(c: &Connection) {
             };
             if di + dout > 0 {
                 let pid = f[0].rsplit_once('.').map_or("0", |x| x.1);
-                let label = pid_label(c, pid, &proc_name(f[0]));
-                c.execute(
+                let label = pid_label(&tx, pid, &proc_name(f[0]));
+                tx.execute(
                     "INSERT INTO net VALUES(?,?,?,?)",
                     params![now, label, di, dout],
                 )
                 .expect("write to database");
-                c.execute(
+                tx.execute(
                     "INSERT INTO netday VALUES(date(?, 'unixepoch', 'localtime'), ?, ?, ?)
                      ON CONFLICT(day, proc) DO UPDATE SET din = din + excluded.din, dout = dout + excluded.dout",
                     params![now, label, di, dout],
                 )
                 .expect("write to database");
             }
-            c.execute(
+            tx.execute(
                 "INSERT OR REPLACE INTO netprev VALUES(?,?,?)",
                 params![f[0], bi, bo],
             )
             .expect("write to database");
         }
     }
-    c.execute("DELETE FROM net WHERE ts<?", [now - 8 * 86400])
+    tx.execute("DELETE FROM net WHERE ts<?", [now - 8 * 86400])
         .ok();
+    tx.execute(
+        "DELETE FROM netprev WHERE rowid IN (SELECT rowid FROM netprev ORDER BY rowid DESC LIMIT -1 OFFSET 500)",
+        [],
+    )
+    .ok();
+    tx.commit().expect("commit transaction");
     let mut conns: Vec<(String, String, String, String)> = vec![];
     if let Ok(o) = std::process::Command::new("lsof")
         .args(["-iTCP", "-sTCP:ESTABLISHED", "-nP", "-Fpcn"])
@@ -221,6 +251,9 @@ pub(crate) fn net_report(c: &Connection) {
         "downloads.claude.ai",
         "http-intake.logs.us5.datadoghq.com",
         "ollama.com",
+        "antigravity.google",
+        "generativelanguage.googleapis.com",
+        "cloudcode-pa.googleapis.com",
         "registry.npmjs.org",
         "github.com",
         "api.github.com",
@@ -261,44 +294,52 @@ pub(crate) fn net_report(c: &Connection) {
         }
     }
     let mut budget = 6;
+    let mut name_cache: HashMap<String, String> = HashMap::new();
     let mut name_of = |ip: &str| -> String {
-        if let Some(h) = host_label(ip) {
-            return h.to_string();
+        if let Some(cached) = name_cache.get(ip) {
+            return cached.clone();
         }
-        if let Ok(h) = c.query_row(
+        let resolved = if let Some(h) = host_label(ip) {
+            h.to_string()
+        } else if let Ok(h) = c.query_row(
             "SELECT host FROM fwd WHERE ips LIKE '% ' || ? || ' %' LIMIT 1",
             [ip],
             |r| r.get::<_, String>(0),
         ) {
-            return h;
-        }
-        if let Ok(n) = c.query_row("SELECT name FROM rdns WHERE ip=?", [ip], |r| {
+            h
+        } else if let Ok(n) = c.query_row("SELECT name FROM rdns WHERE ip=?", [ip], |r| {
             r.get::<_, String>(0)
         }) {
-            return if n.is_empty() { ip.to_string() } else { n };
-        }
-        if budget == 0 {
-            return ip.to_string();
-        }
-        budget -= 1;
-        let n = std::process::Command::new("host")
-            .args(["-W", "1", ip])
-            .output()
-            .ok()
-            .and_then(|o| {
-                String::from_utf8_lossy(&o.stdout)
-                    .split("domain name pointer ")
-                    .nth(1)
-                    .map(|s| s.trim().trim_end_matches('.').to_string())
-            })
-            .unwrap_or_default();
-        c.execute("INSERT OR REPLACE INTO rdns VALUES(?,?)", params![ip, n])
-            .ok();
-        if n.is_empty() {
+            if n.is_empty() {
+                ip.to_string()
+            } else {
+                n
+            }
+        } else if budget == 0 {
             ip.to_string()
         } else {
-            n
-        }
+            budget -= 1;
+            let n = std::process::Command::new("host")
+                .args(["-W", "1", ip])
+                .output()
+                .ok()
+                .and_then(|o| {
+                    String::from_utf8_lossy(&o.stdout)
+                        .split("domain name pointer ")
+                        .nth(1)
+                        .map(|s| s.trim().trim_end_matches('.').to_string())
+                })
+                .unwrap_or_default();
+            c.execute("INSERT OR REPLACE INTO rdns VALUES(?,?)", params![ip, n])
+                .ok();
+            if n.is_empty() {
+                ip.to_string()
+            } else {
+                n
+            }
+        };
+        name_cache.insert(ip.to_string(), resolved.clone());
+        resolved
     };
     let mut st = c
         .prepare("SELECT proc, SUM(din), SUM(dout) FROM net WHERE ts>=? GROUP BY proc")

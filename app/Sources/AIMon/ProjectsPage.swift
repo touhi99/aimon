@@ -1,3 +1,4 @@
+import AppKit
 import Charts
 import SwiftUI
 
@@ -11,7 +12,7 @@ private struct Item: Identifiable {
 }
 
 private func securityAge(_ s: Sec) -> Int? {
-    guard let c = s.checked, let date = ISO8601DateFormatter().date(from: c) else { return nil }
+    guard let c = s.checked, let date = Fmt.parseISO(c) else { return nil }
     return Calendar.current.dateComponents([.day], from: date, to: Date()).day
 }
 
@@ -49,12 +50,12 @@ struct ProjectsPage: View {
 
     var body: some View {
         let all = items
-        let groups: [(String, [Item])] = [
-            ("In development", all.filter { $0.state == "moving" }),
-            ("Built", all.filter { $0.state == "built" }),
-            ("Parked and other", all.filter { $0.state != "moving" && $0.state != "built" }),
+        let groups: [(String, Color, [Item])] = [
+            ("In development", emerald, all.filter { $0.state == "moving" }),
+            ("Built", .hSky, all.filter { $0.state == "built" }),
+            ("Parked and other", .hMut, all.filter { $0.state != "moving" && $0.state != "built" }),
         ]
-        VStack(alignment: .leading, spacing: 26) {
+        VStack(alignment: .leading, spacing: 24) {
             if all.isEmpty, let p = store.projects, p.root == nil {
                 VStack(spacing: 8) {
                     Text("No projects folder set").font(.system(size: 15, weight: .semibold))
@@ -64,17 +65,13 @@ struct ProjectsPage: View {
             } else if all.isEmpty {
                 Text("Reading projects…").font(.system(size: 14)).foregroundStyle(Color.hMut).frame(maxWidth: .infinity, minHeight: 120)
             }
-            ForEach(groups.filter { !$0.1.isEmpty }, id: \.0) { g in
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 8) {
-                        Text(g.0).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.hInk)
-                        Text("\(g.1.count)").font(.system(size: 12, weight: .semibold)).monospacedDigit().foregroundStyle(Color.hMut)
-                            .padding(.horizontal, 7).padding(.vertical, 1).background(Color.white.opacity(0.06), in: Capsule())
-                    }
+            ForEach(groups.filter { !$0.2.isEmpty }, id: \.0) { title, tint, list in
+                VStack(alignment: .leading, spacing: 11) {
+                    SectionTitle(text: title, count: list.count, tint: tint)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: 12)], spacing: 12) {
-                        ForEach(g.1) { card($0) }
+                        ForEach(list) { card($0) }
                     }
-                    if let sel = g.1.first(where: { $0.name == nav.project }) { detail(sel) }
+                    if let sel = list.first(where: { $0.name == nav.project }) { detail(sel) }
                 }
             }
             HStack(spacing: 14) {
@@ -98,31 +95,36 @@ struct ProjectsPage: View {
         let on = nav.project == it.name
         let down = !(it.row?.down.isEmpty ?? true)
         let running = it.row?.running ?? 0
-        let dot: Color = down ? .hRose : running > 0 ? emerald : Color.white.opacity(0.18)
+        let ports = it.row?.ports ?? []
+        let live = running > 0 || !ports.isEmpty
+        let dot: Color = down ? .hRose : live ? emerald : Color.white.opacity(0.20)
         let days = it.pace?.commit_days28 ?? 0
         return Button { withAnimation(.easeOut(duration: 0.15)) { nav.project = on ? nil : it.name } } label: {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 9) {
-                    Circle().fill(dot).frame(width: 9, height: 9).shadow(color: dot == emerald || down ? dot : .clear, radius: 4)
+                HStack(spacing: 8) {
+                    StatusDot(color: dot, size: 7, glowing: live || down)
                     Text(it.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.hInk).lineLimit(1)
                     Spacer(minLength: 4)
-                    Text("\(days)").font(.system(size: 20, weight: .semibold)).monospacedDigit()
+                    Text("\(days)").font(.system(size: 19, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(days >= 5 ? emerald : days > 0 ? Color.hSoft : Color.hMut)
                         .help("Commit days in the last 28")
                 }
-                strip(it.pace?.strip ?? [], tint: (it.pace?.maintained ?? false) ? emerald : .hOrange, height: 18)
+                strip(it.pace?.strip ?? [], tint: (it.pace?.maintained ?? false) ? emerald : .hOrange, height: 16)
                 HStack(spacing: 6) {
                     if down {
                         Pill(text: "stopped", tint: .hRose, icon: "exclamationmark.triangle.fill")
+                    } else if !ports.isEmpty {
+                        let label = ports.count == 1 ? ":\(String(ports[0]))" : ":\(String(ports[0])) +\(ports.count - 1)"
+                        Pill(text: label, tint: emerald, icon: "bolt.fill")
                     } else if running > 0 {
-                        Pill(text: it.row?.ports.first.map { ":\($0)" } ?? "running", tint: emerald, icon: "bolt.fill")
+                        Pill(text: "running", tint: emerald, icon: "bolt.fill")
                     }
                     if let r = it.row {
                         let g = gitState(r)
                         Pill(text: g.0, tint: g.1, icon: g.2)
                     }
                     if let u = it.use, u.secs7 > 0 {
-                        Pill(text: Fmt.duration(u.secs7), tint: .hSoft, icon: "clock").help("Time in its app, last 7 days")
+                        Pill(text: Fmt.duration(u.secs7), tint: .hSky, icon: "clock").help("Time in its app, last 7 days")
                     }
                     if let s = securityIssue(it.row?.security) {
                         Pill(text: "", tint: s.1, icon: "exclamationmark.shield.fill")
@@ -131,13 +133,9 @@ struct ProjectsPage: View {
                     Spacer(minLength: 0)
                 }
             }
-            .padding(16)
+            .padding(15)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                LinearGradient(colors: [Color(hex: 0x17171a), Color(hex: 0x121214)], startPoint: .top, endPoint: .bottom),
-                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-            )
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(on ? emerald.opacity(0.7) : Color.hLine, lineWidth: on ? 1.5 : 1))
+            .housePanel(16, accent: on ? emerald : nil)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -147,7 +145,7 @@ struct ProjectsPage: View {
         HStack(spacing: 2.5) {
             ForEach(Array(s.enumerated()), id: \.offset) { _, on in
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(on ? tint : Color.white.opacity(0.05))
+                    .fill(on ? tint : Color.white.opacity(0.055))
                     .frame(maxWidth: .infinity).frame(height: height)
             }
         }
@@ -156,16 +154,28 @@ struct ProjectsPage: View {
     private func detail(_ it: Item) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Text(it.name).font(.system(size: 20, weight: .semibold)).foregroundStyle(Color.hInk)
+                Text(it.name).font(.system(size: 19, weight: .semibold)).foregroundStyle(Color.hInk)
                 Spacer()
+                if let ports = it.row?.ports, !ports.isEmpty {
+                    ForEach(ports.prefix(3), id: \.self) { port in
+                        var comps = URLComponents()
+                        let _ = { comps.scheme = "http"; comps.host = "127.0.0.1"; comps.port = port }()
+                        if let url = comps.url {
+                            ActionChip(label: "Open :\(String(port))", icon: "safari", tint: emerald) {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                    }
+                }
                 CloseButton { withAnimation(.easeOut(duration: 0.15)) { nav.project = nil } }
             }
-            HStack(alignment: .top, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
                 fact("Commit days", "\(it.pace?.commit_days28 ?? 0)", it.use.map { "\($0.commits28) commits in 4 weeks" } ?? "of the last 28")
                 fact("In its app", it.use.map { Fmt.duration($0.secs28) } ?? "–", it.use == nil ? "no app tracked" : "in 4 weeks")
                 if let r = it.row {
                     let agents = r.running + r.down.count
-                    fact("Services", agents == 0 ? "none" : "\(r.running) / \(agents)", r.ports.isEmpty ? "running" : r.ports.map { ":\($0)" }.joined(separator: " "))
+                    let svcVal = agents == 0 ? (r.ports.isEmpty ? "none" : "dev server") : "\(r.running) / \(agents)"
+                    fact("Services", svcVal, r.ports.isEmpty ? "running" : r.ports.map { ":\(String($0))" }.joined(separator: " "))
                     let g = gitState(r)
                     fact("Git", g.0, r.changed > 0 && g.0 != "\(r.changed) changed" ? "\(r.changed) changed" : "")
                 }
@@ -197,19 +207,19 @@ struct ProjectsPage: View {
                 Text(p).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Color.hMut).textSelection(.enabled)
             }
         }
-        .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(hex: 0x141417), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(emerald.opacity(0.35), lineWidth: 1))
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .housePanel(18, accent: emerald)
     }
 
     private func fact(_ label: String, _ value: String, _ note: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(label).font(.system(size: 12)).foregroundStyle(Color.hMut)
-            Text(value).font(.system(size: 20, weight: .semibold)).monospacedDigit().foregroundStyle(Color.hInk).lineLimit(1)
+            Text(label).font(.system(size: 11.5)).foregroundStyle(Color.hMut)
+            Text(value).font(.system(size: 19, weight: .semibold)).monospacedDigit().foregroundStyle(Color.hInk).lineLimit(1)
             Text(note.isEmpty ? " " : note).font(.system(size: 11.5)).foregroundStyle(Color.hMut).lineLimit(1)
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
@@ -229,16 +239,14 @@ struct DailyChart: View {
     let today: Date
     @State private var hover: Date?
 
-    private static let appTint = Color(hex: 0x38bdf8)
+    private static let appTint = Color.hSky
     private static let labelWidth: CGFloat = 46
 
     init(commits: CommitYear?, hasRepo: Bool, use: UseRow?, since: Int?) {
         let cal = Calendar.current
-        let fmt = DateFormatter()
-        fmt.dateFormat = "yyyy-MM-dd"
         func days(_ keys: [String], _ values: [Int], scale: Double) -> [Day] {
             zip(keys, values).compactMap { key, value in
-                guard value > 0, let d = fmt.date(from: key) else { return nil }
+                guard value > 0, let d = Fmt.parseDay(key) else { return nil }
                 return Day(day: cal.startOfDay(for: d), value: Double(value) / scale)
             }
         }

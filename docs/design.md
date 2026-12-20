@@ -6,6 +6,7 @@ Reasons behind rules in the code that names alone do not carry.
 
 - Schema v3 added the `tools` table and cleared the stored file offsets once, so old logs are read again for tool calls. Calls are upserted, so rows are not counted twice.
 - Schema v4 stores the input of each tool call and the reason it failed.
+- Schema v5 adds `calls(session)` and `spent(key, day)` indexes, tracks inbox byte offsets in `files`, and skips schema DDL once `user_version >= 5`.
 - One `calls` row holds ts, source, project, model, inp, out, cread, cw5, cw1, kind and `cost_override`.
 
 ## Claude Code logs
@@ -19,6 +20,14 @@ Reasons behind rules in the code that names alone do not carry.
 - A tool error arrives later as a `tool_result` with `is_error=true`, matched to the call by `tool_use` id.
 - An error of just "Exit code N" gets the first line of output after it appended.
 - MCP tool names `mcp__server__tool` are shown as `server:tool`.
+
+## Antigravity logs
+
+- Transcripts live under `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl` and `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl`, scanned incrementally by byte offset in `files`.
+- Workspace paths come from `conversation_summaries.db` (opened read-only) with `history.jsonl` as fallback; child conversations inherit their parent's workspace when their own URI list is empty.
+- Tool calls in a `PLANNER_RESPONSE` at `step_index` S map to result steps at S+1, S+2, ..., so failures in later `GENERIC` steps update the matching tool row without cross-scan state.
+- Antigravity calls are stored with `source='antigravity'` and `kind='antigravity_sub'`, counted in tokens, projects, models, sessions and autonomous run lengths (`pace`).
+- Antigravity quota comes from `agy usage --json` (resolved in `~/.local/bin`, `~/.gemini/antigravity-cli/bin`, Homebrew and `PATH`), cached for 3 minutes in `agy_limits.json` with a 5-minute failure backoff and stale fallback. Remaining percentages are shown directly to match `/usage`.
 
 ## Project names
 

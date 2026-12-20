@@ -2,29 +2,35 @@ import AppKit
 import SwiftUI
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPopoverDelegate {
     let store = Store()
     var item: NSStatusItem!
     let popover = NSPopover()
     let nav = Nav()
     var window: NSWindow?
     var timeTimer: Timer?
+    private var lastBarKey: String = ""
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let id = Bundle.main.bundleIdentifier ?? "dev.aimon.app"
         let me = ProcessInfo.processInfo.processIdentifier
         if NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0.processIdentifier != me }) {
-            exit(1)
+            exit(0)
         }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.target = self
         item.button?.action = #selector(toggle)
         popover.behavior = .transient
+        popover.delegate = self
         popover.contentViewController = NSHostingController(rootView: MenuView(store: store) { [weak self] page, project in self?.openWindow(page, project: project) })
         store.onChange = { [weak self] in self?.updateBar() }
         updateBar()
         store.start()
+        store.startScanner()
         startTimeTracking()
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.store.maybeRunScanner() }
+        }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
             guard let path = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleURL?.path else { return }
             MainActor.assumeIsolated {
@@ -45,29 +51,74 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    private func syncVisibility() {
+        store.isUIVisible = (window?.isVisible == true) || popover.isShown
+    }
+
     func updateBar() {
         guard let b = item.button else { return }
         guard let s = store.snap else { b.title = "AI Monitor"; return }
+        let stoppedKey = stopped.joined(separator: ",") + "|" + urgentSecurity.joined(separator: ",")
         if s.limits.source == "none" || s.limits.source == "off" {
-            let f = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-            b.image = nil
-            let t = NSMutableAttributedString(string: s.api.today >= 0.005 ? Fmt.money(s.api.today) : "AI Monitor", attributes: [.font: f])
-            markStopped(t, f)
-            b.attributedTitle = t
-            b.toolTip = "API spend today: \(Fmt.money(s.api.today))" + stoppedNote
+            let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            let agy = s.antigravity
+            let agyToday = agy?.today_tokens ?? 0
+            if let al = s.agy_limits, al.source == "live" || al.source == "stale",
+               let sesRem = al.session?.remaining_pct ?? al.weekly?.remaining_pct {
+                let wkRem = al.weekly?.remaining_pct ?? sesRem
+                let useWeek = wkRem <= 15 && wkRem < sesRem
+                let rem = useWeek ? wkRem : sesRem
+                let key = "agy:\(Int(rem.rounded())):\(useWeek):\(stoppedKey)"
+                if key != lastBarKey {
+                    lastBarKey = key
+                    let renderer = ImageRenderer(content: RingIcon(fraction: rem / 100))
+                    renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
+                    if let img = renderer.nsImage { img.isTemplate = true; b.image = img; b.imagePosition = .imageLeft }
+                    let color: NSColor = rem <= 15 ? .systemRed : rem <= 40 ? .systemOrange : .labelColor
+                    let out = NSMutableAttributedString(string: " " + (useWeek ? "wk " : "") + "\(Int(rem.rounded()))%", attributes: [.font: font, .foregroundColor: color])
+                    markStopped(out, font)
+                    b.attributedTitle = out
+                }
+                let agyTok = agyToday > 0 ? "\nAntigravity today: \(Fmt.tokens(agyToday))" : ""
+                b.toolTip = "Antigravity (Gemini): \(Int(sesRem.rounded()))% of 5-hour limit left, \(Int(wkRem.rounded()))% of weekly limit left." + agyTok + "\nAPI spend today: \(Fmt.money(s.api.today))" + stoppedNote
+                return
+            }
+            let label: String = if agyToday > 0 {
+                "agy " + Fmt.tokens(agyToday)
+            } else if s.api.today >= 0.005 {
+                Fmt.money(s.api.today)
+            } else {
+                "AI Monitor"
+            }
+            let key = "txt:\(label):\(stoppedKey)"
+            if key != lastBarKey {
+                lastBarKey = key
+                b.image = nil
+                let t = NSMutableAttributedString(string: label, attributes: [.font: font])
+                markStopped(t, font)
+                b.attributedTitle = t
+            }
+            let agyNote = agyToday > 0
+                ? "Antigravity today: \(Fmt.tokens(agyToday)) (\(Int(((agy?.cache_hit ?? 0) * 100).rounded()))% cache)\n"
+                : ""
+            b.toolTip = agyNote + "API spend today: \(Fmt.money(s.api.today))" + stoppedNote
             return
         }
         let ses = s.limits.session?.pct ?? 0, wk = s.limits.weekly?.pct ?? 0
         let useWeek = wk >= 85 && wk > ses
         let pct = useWeek ? wk : ses
-        let renderer = ImageRenderer(content: RingIcon(fraction: pct / 100))
-        renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
-        if let img = renderer.nsImage { img.isTemplate = true; b.image = img; b.imagePosition = .imageLeft }
-        let color: NSColor = pct >= 85 ? .systemRed : pct >= 60 ? .systemOrange : .labelColor
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        let out = NSMutableAttributedString(string: " " + (useWeek ? "wk " : "") + "\(Int(pct.rounded()))%", attributes: [.font: font, .foregroundColor: color])
-        markStopped(out, font)
-        b.attributedTitle = out
+        let key = "claude:\(Int(pct.rounded())):\(useWeek):\(stoppedKey)"
+        if key != lastBarKey {
+            lastBarKey = key
+            let renderer = ImageRenderer(content: RingIcon(fraction: pct / 100))
+            renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
+            if let img = renderer.nsImage { img.isTemplate = true; b.image = img; b.imagePosition = .imageLeft }
+            let color: NSColor = pct >= 85 ? .systemRed : pct >= 60 ? .systemOrange : .labelColor
+            let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            let out = NSMutableAttributedString(string: " " + (useWeek ? "wk " : "") + "\(Int(pct.rounded()))%", attributes: [.font: font, .foregroundColor: color])
+            markStopped(out, font)
+            b.attributedTitle = out
+        }
         b.toolTip = "Claude Pro: \(Int(ses.rounded()))% of the 5-hour session used, \(Int(wk.rounded()))% of the week.\nAPI spend today: \(Fmt.money(s.api.today))" + stoppedNote
     }
 
@@ -87,11 +138,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         nav.project = project
         nav.page = page
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 780),
-                             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            let w = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 1160, height: 800),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                backing: .buffered,
+                defer: false
+            )
             w.title = "AI Monitor"
+            w.titleVisibility = .hidden
+            w.titlebarAppearsTransparent = true
+            w.isMovableByWindowBackground = true
+            w.appearance = NSAppearance(named: .darkAqua)
+            w.backgroundColor = NSColor(red: 0.035, green: 0.043, blue: 0.063, alpha: 1)
             w.contentViewController = NSHostingController(rootView: AppWindowView(store: store, nav: nav))
-            w.setContentSize(NSSize(width: 1100, height: 780))
+            w.setContentSize(NSSize(width: 1160, height: 800))
             w.isReleasedWhenClosed = false
             w.setFrameAutosaveName("AIMonitorWindow")
             w.delegate = self
@@ -101,29 +161,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.setActivationPolicy(.regular)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        store.refresh()
+        syncVisibility()
         store.recordUse("aimon")
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let event = NSAppleEventManager.shared().currentAppleEvent,
               event.eventClass == AEEventClass(kCoreEventClass), event.eventID == AEEventID(kAEQuitApplication),
-              event.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason)) == nil else { return .terminateNow }
+              event.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason)) == nil else {
+            store.flushPendingTime()
+            return .terminateNow
+        }
         window?.close()
         return .terminateCancel
     }
 
     func windowWillClose(_ n: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        syncVisibility()
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        syncVisibility()
     }
 
     @objc func toggle() {
         guard let b = item.button else { return }
-        if popover.isShown { popover.performClose(nil) } else {
-            store.refresh()
+        if popover.isShown {
+            popover.performClose(nil)
+        } else {
             store.recordUse("aimon")
             popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
+            syncVisibility()
         }
     }
 }
@@ -151,18 +221,19 @@ MainActor.assumeIsolated {
     if let i = CommandLine.arguments.firstIndex(of: "--png"), i + 1 < CommandLine.arguments.count {
         let out = CommandLine.arguments[i + 1]
         let store = Store()
+        store.isUIVisible = true
         store.start()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
             let name = ProcessInfo.processInfo.environment["AIMON_OPEN"]
             if let name, let open = store.projects?.projects.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
                 store.loadCommits(open.path)
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 25) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
             let env = ProcessInfo.processInfo.environment
             let wide = env["AIMON_WINDOW"] != nil
-            let size = NSSize(width: wide ? 1100 : 380, height: wide ? 1000 : 900)
-            for (name, scheme) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
+            let size = NSSize(width: wide ? 1160 : 376, height: wide ? 860 : 900)
+            for (name, scheme) in [("dark", NSAppearance.Name.darkAqua)] {
                 let root = wide ? AnyView(AppWindowView(store: store, nav: Nav())) : AnyView(MenuView(store: store) { _, _ in })
                 let host = NSHostingView(rootView: root)
                 let win = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)

@@ -29,16 +29,29 @@ struct SpendPage: View {
 
     var body: some View {
         if let s = store.snap {
+            let claudeOn = s.limits.source != "off"
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .top, spacing: 16) {
-                    plan(s).frame(maxWidth: .infinity)
+                    if claudeOn {
+                        plan(s).frame(maxWidth: .infinity)
+                    } else {
+                        antigravity(s).frame(maxWidth: .infinity)
+                    }
                     api(s).frame(maxWidth: .infinity)
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 tokens(s)
                 models(s)
                 projects(s)
+                if claudeOn, (s.antigravity?.week_tokens ?? 0) > 0 { antigravity(s) }
                 if ["live", "off"].contains(s.ollama_limits.source) { ollama(s) }
+                if !claudeOn {
+                    HStack {
+                        Spacer()
+                        Button("Enable Claude plan") { store.enable("claude_limits") }
+                            .buttonStyle(.borderless).font(.system(size: 12)).foregroundStyle(Color.hMut)
+                    }
+                }
             }
         } else {
             Text(store.error ?? "Reading usage…").font(.system(size: 14)).foregroundStyle(Color.hMut).frame(maxWidth: .infinity, minHeight: 120)
@@ -52,17 +65,95 @@ struct SpendPage: View {
 
     private func plan(_ s: Snapshot) -> some View {
         panel {
-            Label13("Claude plan", trailing: s.limits.source == "stale" ? "stale" : nil)
-            if s.limits.source == "off" {
-                Text("Plan limits are off. Turning them on reads the Claude Code login from your Keychain and asks api.anthropic.com for your usage.")
-                    .font(.system(size: 13)).foregroundStyle(Color.hSoft).fixedSize(horizontal: false, vertical: true)
-                Button("Turn on plan limits") { store.enable("claude_limits") }
-            } else if s.limits.session == nil && s.limits.weekly == nil {
+            HStack(spacing: 8) {
+                Text("Claude plan").font(.system(size: 13)).foregroundStyle(Color.hMut)
+                if s.limits.source == "stale" {
+                    Text("stale").font(.system(size: 12)).foregroundStyle(Color.hMut)
+                }
+                Spacer()
+                Button("Turn off") { store.disable("claude_limits") }
+                    .buttonStyle(.borderless).font(.system(size: 12)).foregroundStyle(Color.hMut)
+            }
+            if s.limits.session == nil && s.limits.weekly == nil {
                 Text("Limits unavailable. Sign in to Claude Code.").font(.system(size: 13)).foregroundStyle(Color.hSoft)
             } else {
                 if let a = s.limits.session { gauge("5-hour session", a) }
                 if let w = s.limits.weekly { gauge("This week", w) }
             }
+        }
+    }
+
+    private func antigravity(_ s: Snapshot) -> some View {
+        let a = s.antigravity
+        let al = s.agy_limits
+        let today = a?.today_tokens ?? 0
+        let week = a?.week_tokens ?? 0
+        let out = a?.output ?? 0
+        let cr = a?.cache_read ?? 0
+        let hit = Int(((a?.cache_hit ?? 0) * 100).rounded())
+        let groups = (al?.source == "live" || al?.source == "stale") ? (al?.groups ?? []) : []
+        let trailing: String? = if al?.source == "stale" {
+            "stale"
+        } else if today > 0 {
+            "\(Fmt.tokens(today)) today · \(hit)% cache"
+        } else {
+            nil
+        }
+        return panel {
+            Label13("Antigravity", trailing: trailing)
+            if !groups.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(groups) { g in
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text(g.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.hSoft)
+                            ForEach(g.buckets) { b in
+                                agyGauge(b)
+                            }
+                        }
+                    }
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(Fmt.tokens(today)).font(.system(size: 30, weight: .semibold)).monospacedDigit().foregroundStyle(Color.hInk)
+                    Text("tokens today").font(.system(size: 13)).foregroundStyle(Color.hMut)
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 20) {
+                    ForEach([("7 days", Fmt.tokens(week)), ("output today", Fmt.tokens(out)), ("cache read", Fmt.tokens(cr))], id: \.0) { l, v in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(v).font(.system(size: 18, weight: .semibold)).monospacedDigit().foregroundStyle(Color.hInk)
+                            Text(l).font(.system(size: 12)).foregroundStyle(Color.hMut)
+                        }
+                    }
+                    Spacer()
+                }
+            }
+        }
+    }
+
+    private func agyGauge(_ b: Snapshot.AgyBucket) -> some View {
+        let rem = b.remaining_pct
+        let tint: [Color] = rem <= 15 ? [.hOrange, .hRose] : rem <= 40 ? [.hAmber, .hOrange] : [emerald, emerald.opacity(0.8)]
+        let label = b.window == "5h" ? "5-hour" : b.window == "weekly" ? "Weekly" : b.name
+        let resetText = Fmt.resets(b.resets_at)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(label).font(.system(size: 13)).foregroundStyle(Color.hSoft)
+                if !resetText.isEmpty {
+                    Text(resetText).font(.system(size: 11.5)).foregroundStyle(Color.hMut)
+                }
+                Spacer()
+                Text("\(Int(rem.rounded()))%").font(.system(size: 16, weight: .semibold)).monospacedDigit().foregroundStyle(Color.hInk)
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.06))
+                    Capsule().fill(LinearGradient(colors: tint, startPoint: .leading, endPoint: .trailing))
+                        .frame(width: max(6, g.size.width * min(max(rem, 0), 100) / 100))
+                        .shadow(color: tint[0].opacity(0.35), radius: 3)
+                }
+            }
+            .frame(height: 7)
         }
     }
 
@@ -96,9 +187,7 @@ struct SpendPage: View {
         var apps = s.api.by_app
         var label = "this month"
         if past {
-            let f = DateFormatter()
-            f.dateFormat = "yyyy-MM-dd"
-            if let m = store.month, let start = f.date(from: m.first) {
+            if let m = store.month, let start = Fmt.parseDay(m.first) {
                 days = m.daily.enumerated().map { Day(day: cal.date(byAdding: .day, value: $0.offset, to: start)!, value: $0.element) }
                 total = m.total
                 apps = m.by_app
@@ -152,7 +241,7 @@ struct SpendPage: View {
                 Text(sel.map { $0.day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) } ?? (n == 14 ? "last 7 days" : n == 90 ? "last 90 days" : "last year"))
                     .font(.system(size: 13)).foregroundStyle(Color.hMut)
                 Spacer()
-                Text("\(Int((s.claude.cache_hit * 100).rounded()))% from cache today").font(.system(size: 12.5)).foregroundStyle(Color.hMut)
+                Text("\(Int(((s.cache_hit ?? s.claude.cache_hit) * 100).rounded()))% from cache today").font(.system(size: 12.5)).foregroundStyle(Color.hMut)
             }
             Chart(days) { d in
                 AreaMark(x: .value("d", d.day, unit: .day), y: .value("t", d.value))

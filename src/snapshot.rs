@@ -1,5 +1,5 @@
 use crate::db::CallRow;
-use crate::limits::{fetch_limits, fetch_ollama};
+use crate::limits::{fetch_agy_limits, fetch_limits, fetch_ollama};
 use crate::scan::load_aliases;
 use crate::spend::{cost_of, day_start, load_prices};
 use chrono::{Datelike, Local, TimeZone};
@@ -58,7 +58,8 @@ pub(crate) fn snapshot(c: &Connection) {
     let mut models: HashMap<String, (i64, String)> = HashMap::new();
     let (mut c_tok, mut o_tok, mut c_in, mut c_out, mut c_cr, mut c_cw) =
         (0i64, 0i64, 0i64, 0i64, 0i64, 0i64);
-    let (mut c_week, mut o_week) = (0i64, 0i64);
+    let (mut a_tok, mut a_in, mut a_out, mut a_cr, mut a_cw) = (0i64, 0i64, 0i64, 0i64, 0i64);
+    let (mut c_week, mut o_week, mut a_week) = (0i64, 0i64, 0i64);
     for (ts, source, pr, m, i, o, cr, w5, w1, kind, over) in &rows {
         let tok = i + o + cr + w5 + w1;
         let didx = if *ts >= today0 {
@@ -98,13 +99,15 @@ pub(crate) fn snapshot(c: &Connection) {
                 e.1 += tok;
             }
         }
-        if in_chart && (source == "claude-code" || source == "log") {
+        let is_project_source =
+            source == "claude-code" || source == "antigravity" || source == "log";
+        if in_chart && is_project_source {
             proj_daily
                 .entry(aliases.get(pr).cloned().unwrap_or_else(|| pr.clone()))
                 .or_insert_with(|| vec![0; 14])[didx] += i + o;
         }
         if *ts >= week0 {
-            if source == "claude-code" || source == "log" {
+            if is_project_source {
                 let e = proj
                     .entry(aliases.get(pr).cloned().unwrap_or_else(|| pr.clone()))
                     .or_insert((0, 0.0));
@@ -120,6 +123,7 @@ pub(crate) fn snapshot(c: &Connection) {
             match kind.as_str() {
                 "claude_sub" => c_week += tok,
                 "ollama_sub" => o_week += tok,
+                "antigravity_sub" => a_week += tok,
                 _ => {}
             }
         }
@@ -139,6 +143,13 @@ pub(crate) fn snapshot(c: &Connection) {
             c_cr += cr;
             c_cw += w5 + w1;
         }
+        if *ts >= today0 && kind == "antigravity_sub" {
+            a_tok += tok;
+            a_in += i;
+            a_out += o;
+            a_cr += cr;
+            a_cw += w5 + w1;
+        }
         if *ts >= today0 && kind == "ollama_sub" {
             o_tok += tok;
         }
@@ -150,13 +161,18 @@ pub(crate) fn snapshot(c: &Connection) {
     let mut av: Vec<_> = api_by.into_iter().collect();
     av.sort_by(|a, b| b.1 .0.total_cmp(&a.1 .0).then_with(|| a.0.cmp(&b.0)));
     let denom = (c_cr + c_in + c_cw).max(1) as f64;
+    let a_denom = (a_cr + a_in + a_cw).max(1) as f64;
+    let all_denom = (c_cr + c_in + c_cw + a_cr + a_in + a_cw).max(1) as f64;
     let out = json!({
         "generated": now,
         "limits": limits,
+        "agy_limits": fetch_agy_limits(),
         "ollama_limits": fetch_ollama(),
         "api": {"today": api_today, "week": api_week, "month": api_month,
                 "daily": api_daily, "by_app": av.iter().map(|(k,v)| json!({"name": k, "cost": v.0, "tokens": v.1})).collect::<Vec<_>>()},
         "claude": {"today_tokens": c_tok, "week_tokens": c_week, "output": c_out, "cache_read": c_cr, "cache_hit": c_cr as f64 / denom},
+        "antigravity": {"today_tokens": a_tok, "week_tokens": a_week, "output": a_out, "cache_read": a_cr, "cache_hit": a_cr as f64 / a_denom},
+        "cache_hit": (c_cr + a_cr) as f64 / all_denom,
         "ollama": {"today_tokens": o_tok, "week_tokens": o_week},
         "hourly": hourly.iter().map(|h| json!({"claude": h[0], "ollama": h[1], "other": h[2]})).collect::<Vec<_>>(),
         "daily_tokens": daily_tokens,

@@ -1,3 +1,4 @@
+import AppKit
 import ServiceManagement
 import SwiftUI
 
@@ -21,6 +22,13 @@ extension Store {
             for (name, lim) in [("5-hour session", l.session), ("weekly", l.weekly)] {
                 if let pct = lim?.pct, pct >= 85 {
                     out.append(Attention(level: .red, text: "Claude plan \(name) at \(Int(pct.rounded()))%", detail: Fmt.resets(lim?.resets_at), page: 0))
+                }
+            }
+        }
+        if let al = snap?.agy_limits, al.source == "live" {
+            for (name, lim) in [("5-hour limit", al.session), ("weekly limit", al.weekly)] {
+                if let rem = lim?.remaining_pct, rem <= 15 {
+                    out.append(Attention(level: .red, text: "Antigravity \(name) at \(Int(rem.rounded()))% left", detail: Fmt.resets(lim?.resets_at), page: 0))
                 }
             }
         }
@@ -65,10 +73,13 @@ private struct TodayStat: View {
     var value: String
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.system(size: 11)).foregroundStyle(Color.hMut)
+            Text(label).font(.system(size: 10.5, weight: .medium)).foregroundStyle(Color.hMut)
             Text(value).font(.system(size: 14, weight: .semibold).monospacedDigit()).foregroundStyle(Color.hInk)
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -77,70 +88,206 @@ struct MenuView: View {
     var openApp: (Int, String?) -> Void
     @State private var loginOn = SMAppService.mainApp.status == .enabled
 
+    private var hasLaunchAgent: Bool {
+        let plist = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents/dev.aimon.app.plist")
+        return FileManager.default.fileExists(atPath: plist.path)
+    }
+
     var body: some View {
+        let claudeOn = store.snap?.limits.source == "live" || store.snap?.limits.source == "stale"
+        let agy = store.snap?.antigravity
+        let al = store.snap?.agy_limits
+        let agyLive = al?.source == "live" || al?.source == "stale"
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 16) {
-                PlanRing(store: store, size: 74)
+            HStack(spacing: 14) {
+                PlanRing(store: store, size: 70)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Claude plan").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.hInk)
-                    Text(Fmt.resets(store.snap?.limits.weekly?.resets_at)).font(.system(size: 12.5)).foregroundStyle(Color.hMut)
+                    if claudeOn {
+                        Text("Claude plan").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.hInk)
+                        Text(Fmt.resets(store.snap?.limits.weekly?.resets_at)).font(.system(size: 12)).foregroundStyle(Color.hMut)
+                    } else {
+                        Text("Antigravity").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.hInk)
+                        let sub: String = if agyLive, let r = al?.weekly?.resets_at, !Fmt.resets(r).isEmpty {
+                            Fmt.resets(r)
+                        } else if let agy, agy.today_tokens > 0 {
+                            "\(Int((agy.cache_hit * 100).rounded()))% cache · \(Fmt.tokens(agy.week_tokens)) this week"
+                        } else if let agy, agy.week_tokens > 0 {
+                            "\(Fmt.tokens(agy.week_tokens)) tokens this week"
+                        } else {
+                            "No usage today"
+                        }
+                        Text(sub).font(.system(size: 12)).foregroundStyle(Color.hMut)
+                    }
                 }
                 Spacer()
             }
+
             if store.snap?.limits.source == "live" {
                 HStack(spacing: 8) {
                     TodayStat(label: "5-hour session", value: store.snap?.limits.session?.pct.map { "\(Int($0.rounded()))%" } ?? "–")
                     TodayStat(label: "API today", value: Fmt.money(store.snap?.api.today ?? 0))
                 }
+            } else if !claudeOn {
+                HStack(spacing: 8) {
+                    if agyLive, let sesRem = al?.session?.remaining_pct {
+                        TodayStat(label: "5-hour left", value: "\(Int(sesRem.rounded()))%")
+                        TodayStat(label: "Tokens today", value: Fmt.tokens(agy?.today_tokens ?? 0))
+                        TodayStat(label: "API today", value: Fmt.money(store.snap?.api.today ?? 0))
+                    } else {
+                        TodayStat(label: "Output today", value: Fmt.tokens(agy?.output ?? 0))
+                        TodayStat(label: "API today", value: Fmt.money(store.snap?.api.today ?? 0))
+                    }
+                }
             }
+
+            if let sv = store.services {
+                liveStrip(sv)
+            }
+
             if !store.todayProjects.isEmpty {
-                VStack(spacing: 7) {
+                VStack(spacing: 6) {
                     HStack {
-                        Text("Claude Code today").font(.system(size: 11)).foregroundStyle(Color.hMut)
+                        Text("AGENTS TODAY").font(.system(size: 10.5, weight: .semibold)).tracking(0.6).foregroundStyle(Color.hMut)
                         Spacer()
-                        Text("time").font(.system(size: 11)).foregroundStyle(Color.hMut).frame(width: 64, alignment: .trailing)
-                        Text("tokens").font(.system(size: 11)).foregroundStyle(Color.hMut).frame(width: 52, alignment: .trailing)
+                        Text("time").font(.system(size: 10.5)).foregroundStyle(Color.hMut).frame(width: 58, alignment: .trailing)
+                        Text("tokens").font(.system(size: 10.5)).foregroundStyle(Color.hMut).frame(width: 52, alignment: .trailing)
                     }
                     ForEach(store.todayProjects) { p in
                         HStack {
-                            Text(p.name).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.hInk).lineLimit(1)
+                            Text(p.name).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Color.hInk).lineLimit(1)
                             Spacer()
-                            Text(p.secs > 0 ? Fmt.duration(p.secs) : "–").font(.system(size: 12.5).monospacedDigit()).foregroundStyle(Color.hMut)
-                                .frame(width: 64, alignment: .trailing)
-                            Text(Fmt.tokens(p.tokens)).font(.system(size: 12.5).monospacedDigit()).foregroundStyle(Color.hMut)
+                            Text(p.secs > 0 ? Fmt.duration(p.secs) : "–").font(.system(size: 12).monospacedDigit()).foregroundStyle(Color.hMut)
+                                .frame(width: 58, alignment: .trailing)
+                            Text(Fmt.tokens(p.tokens)).font(.system(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(Color.hSoft)
                                 .frame(width: 52, alignment: .trailing)
                         }
                     }
                 }
+                .padding(11)
+                .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
+
             if store.attention.isEmpty {
-                Label("Nothing needs attention", systemImage: "checkmark.circle.fill")
-                    .font(.system(size: 14, weight: .medium)).foregroundStyle(emerald)
-                    .padding(.vertical, 4)
+                HStack(spacing: 7) {
+                    StatusDot(color: emerald, size: 6.5, glowing: true)
+                    Text("Everything healthy")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(emerald)
+                }
+                .padding(.vertical, 2)
+            } else {
+                VStack(spacing: 8) {
+                    ForEach(store.attention) { a in AlertCard(a: a) { openApp(a.page, a.project) } }
+                }
             }
-            ForEach(store.attention) { a in AlertCard(a: a) { openApp(a.page, a.project) } }
-            Button { openApp(6, nil) } label: {
-                Text("Open AI Monitor").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color(hex: 0x04130c))
-                    .frame(maxWidth: .infinity, minHeight: 40)
-                    .background(emerald, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .shadow(color: emerald.opacity(0.3), radius: 10, y: 4)
+
+            HStack(spacing: 8) {
+                Button { openApp(7, nil) } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "circle.hexagongrid.fill").font(.system(size: 12))
+                        Text("Live Apps").font(.system(size: 13, weight: .semibold))
+                    }
+                    .foregroundStyle(Color.hInk)
+                    .frame(maxWidth: .infinity, minHeight: 36)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.hLineStrong, lineWidth: 1))
                     .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Button { openApp(6, nil) } label: {
+                    Text("Open Monitor")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color(hex: 0x051810))
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(
+                            LinearGradient(colors: [emerald, Color(hex: 0x2dd4bf)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
+
             HStack {
-                Button {
-                    do { if loginOn { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() } } catch {}
-                    loginOn = SMAppService.mainApp.status == .enabled
-                } label: { Label("Open at login", systemImage: loginOn ? "checkmark.square.fill" : "square").font(.system(size: 12)) }
-                    .buttonStyle(.borderless).foregroundStyle(Color.hMut)
+                if hasLaunchAgent {
+                    Label("Starts at login", systemImage: "checkmark.circle.fill")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.hMut)
+                } else {
+                    Button {
+                        do { if loginOn { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() } } catch {}
+                        loginOn = SMAppService.mainApp.status == .enabled
+                    } label: { Label("Open at login", systemImage: loginOn ? "checkmark.square.fill" : "square").font(.system(size: 11.5)) }
+                        .buttonStyle(.borderless).foregroundStyle(Color.hMut)
+                }
                 Spacer()
-                Button { store.refresh() } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.borderless).foregroundStyle(Color.hMut).help("Refresh")
-                Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }.buttonStyle(.borderless).foregroundStyle(Color.hMut).help("Quit")
+                Button {
+                    store.refreshServices()
+                    store.refresh(forceFull: true)
+                } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.borderless).foregroundStyle(Color.hMut).help("Refresh")
+                Button {
+                    store.flushPendingTime()
+                    NSApp.terminate(nil)
+                } label: { Image(systemName: "power") }.buttonStyle(.borderless).foregroundStyle(Color.hMut).help("Quit")
             }
         }
-        .padding(18)
-        .frame(width: 380)
-        .background(Color(hex: 0x141416))
+        .padding(16)
+        .frame(width: 376)
+        .background(Color.hBg)
         .environment(\.colorScheme, .dark)
+    }
+
+    private func liveStrip(_ data: ServicesData) -> some View {
+        let live = data.nodes.filter { $0.status == "up" || $0.status == "down" || $0.status == "degraded" }
+        return Button { openApp(7, nil) } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    StatusDot(color: data.summary.down > 0 ? .hRose : emerald, size: 6, glowing: true)
+                    Text("LIVE STACK")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .tracking(0.6)
+                        .foregroundStyle(Color.hMut)
+                    Spacer()
+                    Text(data.summary.down > 0 ? "\(data.summary.up) up · \(data.summary.down) down" : "\(data.summary.up) live")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(data.summary.down > 0 ? Color.hRose : emerald)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Color.hMut)
+                }
+                if !live.isEmpty {
+                    let cols = [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)]
+                    LazyVGrid(columns: cols, spacing: 6) {
+                        ForEach(live.prefix(6)) { n in
+                            let c: Color = n.status == "down" ? .hRose : n.status == "degraded" ? .hOrange : n.group == "infra" ? .hViolet : n.group == "app" ? .hSky : emerald
+                            HStack(spacing: 6) {
+                                Circle().fill(c).frame(width: 5.5, height: 5.5)
+                                Text(n.name).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Color.hSoft).lineLimit(1)
+                                Spacer(minLength: 4)
+                                if let p = n.port {
+                                    Text(":\(String(p))")
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundStyle(Color.hMut)
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        }
+                    }
+                }
+            }
+            .padding(11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.hLine, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }

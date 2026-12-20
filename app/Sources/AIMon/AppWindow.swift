@@ -8,6 +8,7 @@ final class Nav: ObservableObject {
 private struct PageEntry: Identifiable {
     let id: Int
     let label: String
+    let subtitle: String
     let icon: String
 }
 
@@ -16,84 +17,203 @@ struct AppWindowView: View {
     @ObservedObject var nav: Nav
 
     private let entries = [
-        PageEntry(id: 6, label: "Overview", icon: "square.grid.2x2"),
-        PageEntry(id: 3, label: "Projects", icon: "folder"),
-        PageEntry(id: 0, label: "Spend", icon: "dollarsign.circle"),
-        PageEntry(id: 1, label: "Activity", icon: "waveform.path.ecg"),
-        PageEntry(id: 2, label: "Network", icon: "network"),
-        PageEntry(id: 5, label: "Logs", icon: "doc.text.magnifyingglass"),
+        PageEntry(id: 6, label: "Overview", subtitle: "Health, usage, and active workspace pulse", icon: "square.grid.2x2.fill"),
+        PageEntry(id: 7, label: "Live Apps", subtitle: "Running services, desktop apps, ports, and local models", icon: "circle.hexagongrid.fill"),
+        PageEntry(id: 3, label: "Projects", subtitle: "Repositories, commits, ports, and app time", icon: "folder.fill"),
+        PageEntry(id: 0, label: "Spend", subtitle: "Plan limits, API spend, and token trends", icon: "chart.bar.fill"),
+        PageEntry(id: 1, label: "Activity", subtitle: "Agent sessions, tool calls, and failure breakdown", icon: "waveform.path.ecg"),
+        PageEntry(id: 2, label: "Network", subtitle: "Outbound traffic and open connections by process", icon: "network"),
+        PageEntry(id: 5, label: "Logs", subtitle: "LaunchAgent output, errors, and restarts", icon: "doc.text.magnifyingglass"),
     ]
+
+    private var currentEntry: PageEntry {
+        entries.first { $0.id == nav.page } ?? entries[0]
+    }
+
+    private var hasDown: Bool {
+        (store.services?.summary.down ?? 0) > 0 || store.attention.contains { $0.level == .red }
+    }
 
     var body: some View {
         HStack(spacing: 0) {
             sidebar
             ZStack(alignment: .topLeading) {
                 Color.hBg
-                Glow()
+                Glow(color: hasDown ? .hRose : emerald, secondary: .hSky)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
-                        Text(entries.first { $0.id == nav.page }?.label ?? "Overview")
-                            .font(.system(size: 28, weight: .semibold)).tracking(-0.4).foregroundStyle(Color.hInk)
+                        pageHeader
                         switch nav.page {
                         case 0: SpendPage(store: store)
                         case 1: ActivityPage(store: store)
                         case 2: NetworkPage(store: store)
                         case 3: ProjectsPage(store: store, nav: nav)
                         case 5: LogsPage(store: store, nav: nav)
+                        case 7: AppsPage(store: store, nav: nav)
                         default: OverviewView(store: store, nav: nav)
                         }
                     }
-                    .padding(.horizontal, 32).padding(.top, 28).padding(.bottom, 40)
-                    .frame(maxWidth: 1000, alignment: .leading)
+                    .padding(.horizontal, 30)
+                    .padding(.top, 26)
+                    .padding(.bottom, 40)
+                    .frame(maxWidth: 1080, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.hLine, lineWidth: 1))
-            .padding([.top, .bottom, .trailing], 8)
+            .padding(.top, 10)
+            .padding(.bottom, 10)
+            .padding(.trailing, 10)
         }
         .background(Color.hSide)
         .environment(\.colorScheme, .dark)
-        .frame(minWidth: 860, minHeight: 600)
+        .frame(minWidth: 940, minHeight: 640)
+    }
+
+    private var pageHeader: some View {
+        HStack(alignment: .bottom, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(currentEntry.label)
+                    .font(.system(size: 26, weight: .semibold))
+                    .tracking(-0.4)
+                    .foregroundStyle(Color.hInk)
+                Text(currentEntry.subtitle)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color.hMut)
+            }
+            Spacer()
+            if let s = store.services?.summary, nav.page != 7 {
+                Button { nav.page = 7 } label: {
+                    HStack(spacing: 7) {
+                        StatusDot(color: s.down > 0 ? .hRose : emerald, size: 6, glowing: true)
+                        Text(s.down > 0 ? "\(s.up) live · \(s.down) down" : "\(s.up) live")
+                            .font(.system(size: 12, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.hInk)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Color.hMut)
+                    }
+                    .padding(.horizontal, 11)
+                    .frame(height: 28)
+                    .background(Color.white.opacity(0.05), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.hLine, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 10) {
-                AppMark(size: 30).shadow(color: emerald.opacity(0.35), radius: 7)
-                Text("AI Monitor").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.hInk)
+                AppMark(size: 32).shadow(color: emerald.opacity(0.35), radius: 8)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("AI Monitor")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(Color.hInk)
+                    if let s = store.services?.summary {
+                        Text(s.down > 0 ? "\(s.down) service down" : "\(s.up) apps live")
+                            .font(.system(size: 11))
+                            .foregroundStyle(s.down > 0 ? Color.hRose : emerald)
+                    } else {
+                        Text("Local dev monitor")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.hMut)
+                    }
+                }
             }
-            .padding(.horizontal, 8).padding(.top, 28).padding(.bottom, 14)
+            .padding(.horizontal, 8)
+            .padding(.top, 36)
+            .padding(.bottom, 16)
+
             ForEach(entries) { e in
                 let on = nav.page == e.id
-                let badge = e.id == 6 ? store.attention.count : 0
                 Button { nav.page = e.id } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: e.icon).font(.system(size: 13)).frame(width: 18)
-                        Text(e.label).font(.system(size: 13.5, weight: on ? .medium : .regular))
+                        Image(systemName: e.icon)
+                            .font(.system(size: 12.5, weight: on ? .semibold : .regular))
+                            .foregroundStyle(on ? emerald : Color.hMut)
+                            .frame(width: 18)
+                        Text(e.label)
+                            .font(.system(size: 13.5, weight: on ? .semibold : .regular))
                         Spacer(minLength: 0)
-                        if badge > 0 {
-                            Text("\(badge)").font(.system(size: 11, weight: .semibold)).monospacedDigit()
-                                .padding(.horizontal, 7).padding(.vertical, 1)
-                                .background(Color.hOrange.opacity(0.15), in: Capsule()).foregroundStyle(Color.hOrange)
-                        }
+                        sidebarBadge(for: e.id)
                     }
                     .foregroundStyle(on ? Color.hInk : Color.hSoft)
                     .padding(.horizontal, 10)
-                    .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-                    .background(on ? Color.white.opacity(0.07) : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                    .background(
+                        on ? Color.white.opacity(0.08) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(on ? Color.white.opacity(0.08) : Color.clear, lineWidth: 1)
+                    )
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
+
             Spacer()
-            Button { store.refresh() } label: {
-                Label("Refresh", systemImage: "arrow.clockwise").font(.system(size: 12)).foregroundStyle(Color.hMut)
-                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading).contentShape(Rectangle())
+
+            VStack(alignment: .leading, spacing: 8) {
+                Divider().overlay(Color.hLine)
+                HStack(spacing: 8) {
+                    StatusDot(color: store.isRefreshing ? .hSky : emerald, size: 6, glowing: store.isRefreshing)
+                    Text(store.isRefreshing ? "Updating…" : "Auto-sync on")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.hMut)
+                    Spacer()
+                    Button {
+                        store.refreshServices()
+                        store.refresh(forceFull: true)
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(Color.hSoft)
+                            .frame(width: 26, height: 26)
+                            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Refresh now")
+                }
+                .padding(.horizontal, 6)
             }
-            .buttonStyle(.plain).padding(.horizontal, 10)
         }
-        .padding(.horizontal, 10).padding(.bottom, 12)
-        .frame(width: 210)
+        .padding(.horizontal, 10)
+        .padding(.bottom, 14)
+        .frame(width: 214)
+    }
+
+    @ViewBuilder
+    private func sidebarBadge(for id: Int) -> some View {
+        if id == 6, !store.attention.isEmpty {
+            let red = store.attention.contains { $0.level == .red }
+            badgePill("\(store.attention.count)", tint: red ? .hRose : .hOrange)
+        } else if id == 7, let s = store.services?.summary {
+            if s.down > 0 {
+                badgePill("\(s.down)!", tint: .hRose)
+            } else if s.up > 0 {
+                badgePill("\(s.up)", tint: emerald)
+            }
+        } else if id == 5, let logs = store.logs {
+            let failing = logs.services.filter(\.failing).count
+            if failing > 0 {
+                badgePill("\(failing)", tint: .hRose)
+            }
+        }
+    }
+
+    private func badgePill(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .font(.system(size: 10.5, weight: .semibold))
+            .monospacedDigit()
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 1.5)
+            .background(tint.opacity(0.16), in: Capsule())
+            .foregroundStyle(tint)
     }
 }

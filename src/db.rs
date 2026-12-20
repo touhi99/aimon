@@ -30,9 +30,14 @@ pub(crate) fn open_db() -> Connection {
     let c = Connection::open(data_dir().join("aimon.db")).expect("open aimon.db");
     c.busy_timeout(std::time::Duration::from_secs(10))
         .expect("set busy timeout");
+    c.execute_batch("PRAGMA synchronous=NORMAL;")
+        .expect("configure database");
     let ver: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap_or(0);
+    if ver >= 5 {
+        return c;
+    }
     if ver < 2 {
         c.execute_batch(
             "DROP TABLE IF EXISTS calls; DROP TABLE IF EXISTS files; PRAGMA user_version=2;",
@@ -54,6 +59,7 @@ pub(crate) fn open_db() -> Connection {
             inp INTEGER, out INTEGER, cread INTEGER, cw5 INTEGER, cw1 INTEGER, session TEXT,
             kind TEXT, cost_override REAL);
         CREATE INDEX IF NOT EXISTS calls_ts ON calls(ts);
+        CREATE INDEX IF NOT EXISTS calls_session ON calls(session);
         CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, off INTEGER);
         CREATE TABLE IF NOT EXISTS tools(id TEXT PRIMARY KEY, ts INTEGER, sess TEXT, project TEXT, tool TEXT, err INTEGER DEFAULT 0);
         CREATE INDEX IF NOT EXISTS tools_sess ON tools(sess);
@@ -70,6 +76,7 @@ pub(crate) fn open_db() -> Connection {
         CREATE TABLE IF NOT EXISTS uses(ts INTEGER, key TEXT, via TEXT);
         CREATE INDEX IF NOT EXISTS uses_key ON uses(key, ts);
         CREATE TABLE IF NOT EXISTS spent(day TEXT, key TEXT, secs INTEGER, PRIMARY KEY(day, key));
+        CREATE INDEX IF NOT EXISTS spent_key ON spent(key, day);
         CREATE TABLE IF NOT EXISTS pacefile(path TEXT PRIMARY KEY, len INTEGER, runs TEXT);
     ").expect("write to database");
     c.execute("ALTER TABLE tools ADD COLUMN arg TEXT", []).ok();
@@ -80,5 +87,7 @@ pub(crate) fn open_db() -> Connection {
     )
     .expect("write to database");
     c.execute("ALTER TABLE tools ADD COLUMN msg TEXT", []).ok();
+    c.execute_batch("PRAGMA user_version=5;")
+        .expect("write to database");
     c
 }
