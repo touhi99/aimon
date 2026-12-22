@@ -31,7 +31,7 @@ struct AppWindowView: View {
     }
 
     private var hasDown: Bool {
-        (store.services?.summary.down ?? 0) > 0 || store.attention.contains { $0.level == .red }
+        (store.services?.summary.down ?? 0) > 0 || store.activeAttention.contains { $0.level == .red }
     }
 
     var body: some View {
@@ -190,9 +190,9 @@ struct AppWindowView: View {
 
     @ViewBuilder
     private func sidebarBadge(for id: Int) -> some View {
-        if id == 6, !store.attention.isEmpty {
-            let red = store.attention.contains { $0.level == .red }
-            badgePill("\(store.attention.count)", tint: red ? .hRose : .hOrange)
+        if id == 6, !store.activeAttention.isEmpty {
+            let red = store.activeAttention.contains { $0.level == .red }
+            badgePill("\(store.activeAttention.count)", tint: red ? .hRose : .hOrange)
         } else if id == 7, let s = store.services?.summary {
             if s.down > 0 {
                 badgePill("\(s.down)!", tint: .hRose)

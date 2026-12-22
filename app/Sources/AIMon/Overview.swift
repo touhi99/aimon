@@ -156,6 +156,29 @@ private struct Bars: View {
     }
 }
 
+struct AlertList: View {
+    @ObservedObject var store: Store
+    var spacing: CGFloat
+    var open: (Int, String?) -> Void
+
+    var body: some View {
+        let active = store.activeAttention
+        let hidden = store.attention.count - active.count
+        VStack(alignment: .leading, spacing: spacing) {
+            ForEach(active) { a in
+                AlertCard(a: a, action: { open(a.page, a.project) }, onDismiss: a.dismissal.map { d in { store.dismiss(d) } })
+            }
+            if hidden > 0 {
+                HStack(spacing: 6) {
+                    Text("\(hidden) dismissed").foregroundStyle(Color.hMut)
+                    Button("Show") { store.restoreDismissed() }.buttonStyle(.plain).foregroundStyle(Color.hSoft)
+                }
+                .font(.system(size: 11.5))
+            }
+        }
+    }
+}
+
 struct OverviewView: View {
     @ObservedObject var store: Store
     @ObservedObject var nav: Nav
@@ -172,9 +195,7 @@ struct OverviewView: View {
                 liveStack(sv)
             }
             if !store.attention.isEmpty {
-                VStack(spacing: 10) {
-                    ForEach(store.attention) { a in AlertCard(a: a, action: { go(a.page, a.project) }) }
-                }
+                AlertList(store: store, spacing: 10, open: go)
             }
             if let p = store.pace { pace(p) }
         }
