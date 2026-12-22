@@ -52,6 +52,8 @@ struct Snapshot: Codable {
         var requests: Int?
     }
     var ollama_limits: OllamaLimits
+    var claudePlanOn: Bool { limits.source != "off" && limits.source != "none" }
+    var agyPlanOn: Bool { agy_limits?.source == "live" || agy_limits?.source == "stale" || (antigravity?.week_tokens ?? 0) > 0 }
     var api: API
     var claude: Claude
     var antigravity: Claude?
@@ -277,6 +279,17 @@ enum Fmt {
     }
 }
 
+struct BundleData: Decodable {
+    let snapshot: Snapshot
+    let projects: ProjData?
+    let usage: UseData?
+    let pace: PaceData?
+    let services: ServicesData?
+    let logs: LogData?
+    let net: NetData?
+    let trace: TraceData?
+}
+
 @MainActor
 final class Store: ObservableObject {
     @Published var snap: Snapshot?
@@ -300,6 +313,7 @@ final class Store: ObservableObject {
     @Published var services: ServicesData?
     @Published var lastRefresh: Date?
     @Published var isRefreshing = false
+    @Published var dismissed = UserDefaults.standard.dictionary(forKey: "dismissed") as? [String: Double] ?? [:]
 
     private var usageAt = Date.distantPast
     private var trackedAppsCache: Set<String> = []
@@ -308,7 +322,6 @@ final class Store: ObservableObject {
     var isUIVisible: Bool = false {
         didSet {
             if isUIVisible && !oldValue {
-                refreshServices()
                 refresh(forceFull: true)
             }
         }
@@ -344,7 +357,6 @@ final class Store: ObservableObject {
 
     func start() {
         refresh(forceFull: true)
-        refreshServices()
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh(forceFull: false) }
         }
@@ -415,6 +427,18 @@ final class Store: ObservableObject {
                 self.refresh(forceFull: true)
             }
         }
+    }
+
+    func dismiss(_ d: Dismissal) {
+        let now = Date().timeIntervalSince1970
+        dismissed = dismissed.filter { $0.value > now }
+        dismissed[d.key] = d.until.timeIntervalSince1970
+        UserDefaults.standard.set(dismissed, forKey: "dismissed")
+    }
+
+    func restoreDismissed() {
+        dismissed = [:]
+        UserDefaults.standard.removeObject(forKey: "dismissed")
     }
 
     func setMonth(_ back: Int) {
@@ -531,6 +555,7 @@ final class Store: ObservableObject {
         if p.terminationStatus != 0 {
             let stamp = ISO8601DateFormatter().string(from: Date())
             FileHandle.standardError.write(Data("\(stamp) aimon \(args.joined(separator: " ")) exited \(p.terminationStatus)\n".utf8) + errData)
+            return nil
         }
         return outData
     }
@@ -561,6 +586,11 @@ final class Store: ObservableObject {
         isRefreshing = true
         let bin = binary
         let full = forceFull || isUIVisible || logs == nil || trace == nil || net == nil
+        let wantUsage = Date().timeIntervalSince(usageAt) > 300 || usage == nil
+        var args = ["bundle"]
+        if wantUsage { args.append("--usage") }
+        if full { args.append("--full") }
+        let bundleArgs = args
         Task.detached {
             defer {
                 Task { @MainActor in
@@ -570,36 +600,26 @@ final class Store: ObservableObject {
                 }
             }
             do {
-                let s = try JSONDecoder().decode(Snapshot.self, from: Store.run(bin, ["snapshot"]) ?? Data())
-                await MainActor.run { self.snap = s; self.error = nil; self.onChange?() }
-            } catch {
-                await MainActor.run { self.error = "\(error)"; self.onChange?() }
-            }
-            let p = Store.run(bin, ["projects"]).flatMap { try? JSONDecoder().decode(ProjData.self, from: $0) }
-            await MainActor.run { if let p { self.projects = p; self.onChange?() } }
-            if await MainActor.run(body: { Date().timeIntervalSince(self.usageAt) > 300 || self.usage == nil }) {
-                let u = Store.run(bin, ["usage"]).flatMap { try? JSONDecoder().decode(UseData.self, from: $0) }
+                let data = Store.run(bin, bundleArgs) ?? Data()
+                let b = try JSONDecoder().decode(BundleData.self, from: data)
                 await MainActor.run {
-                    if let u {
+                    self.snap = b.snapshot
+                    self.error = nil
+                    if let p = b.projects { self.projects = p }
+                    if let u = b.usage {
                         self.usage = u
                         self.trackedAppsCache = Set(u.rows.flatMap { $0.apps })
                         self.usageAt = Date()
                     }
+                    if let pc = b.pace { self.pace = pc }
+                    if let sv = b.services, self.services != sv { self.services = sv }
+                    if let lg = b.logs { self.logs = lg }
+                    if let n = b.net { self.net = n }
+                    if let t = b.trace { self.trace = t }
+                    self.onChange?()
                 }
-                let pc = Store.run(bin, ["pace"]).flatMap { try? JSONDecoder().decode(PaceData.self, from: $0) }
-                await MainActor.run { if let pc { self.pace = pc } }
-            }
-            if full {
-                let sv = Store.run(bin, ["services"], timeout: 10).flatMap { try? JSONDecoder().decode(ServicesData.self, from: $0) }
-                let lg = Store.run(bin, ["logs"]).flatMap { try? JSONDecoder().decode(LogData.self, from: $0) }
-                let n = Store.run(bin, ["net", "--no-scan"]).flatMap { try? JSONDecoder().decode(NetData.self, from: $0) }
-                let t = Store.run(bin, ["trace", "--no-scan"]).flatMap { try? JSONDecoder().decode(TraceData.self, from: $0) }
-                await MainActor.run {
-                    if let sv, self.services != sv { self.services = sv; self.onChange?() }
-                    if let lg { self.logs = lg }
-                    if let n { self.net = n }
-                    if let t { self.trace = t }
-                }
+            } catch {
+                await MainActor.run { self.error = "\(error)"; self.onChange?() }
             }
         }
     }

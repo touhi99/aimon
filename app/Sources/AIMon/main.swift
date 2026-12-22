@@ -59,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         guard let b = item.button else { return }
         guard let s = store.snap else { b.title = "AI Monitor"; return }
         let stoppedKey = stopped.joined(separator: ",") + "|" + urgentSecurity.joined(separator: ",")
-        if s.limits.source == "none" || s.limits.source == "off" {
+        if !s.claudePlanOn {
             let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
             let agy = s.antigravity
             let agyToday = agy?.today_tokens ?? 0
@@ -107,7 +107,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         let ses = s.limits.session?.pct ?? 0, wk = s.limits.weekly?.pct ?? 0
         let useWeek = wk >= 85 && wk > ses
         let pct = useWeek ? wk : ses
-        let key = "claude:\(Int(pct.rounded())):\(useWeek):\(stoppedKey)"
+        var agyBar: (text: String, low: Double)?
+        var agyTip = ""
+        if let al = s.agy_limits, al.source == "live" || al.source == "stale",
+           let sesRem = al.session?.remaining_pct ?? al.weekly?.remaining_pct {
+            let wkRem = al.weekly?.remaining_pct ?? sesRem
+            let low = wkRem <= 15 && wkRem < sesRem
+            let rem = low ? wkRem : sesRem
+            agyBar = ("agy " + (low ? "wk " : "") + "\(Int(rem.rounded()))% left", rem)
+            agyTip = "\nAntigravity: \(Int(sesRem.rounded()))% of the 5-hour limit left, \(Int(wkRem.rounded()))% of the week left."
+        }
+        let key = "claude:\(Int(pct.rounded())):\(useWeek):\(agyBar?.text ?? ""):\(stoppedKey)"
         if key != lastBarKey {
             lastBarKey = key
             let renderer = ImageRenderer(content: RingIcon(fraction: pct / 100))
@@ -116,10 +126,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             let color: NSColor = pct >= 85 ? .systemRed : pct >= 60 ? .systemOrange : .labelColor
             let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
             let out = NSMutableAttributedString(string: " " + (useWeek ? "wk " : "") + "\(Int(pct.rounded()))%", attributes: [.font: font, .foregroundColor: color])
+            if let agyBar {
+                let agyColor: NSColor = agyBar.low <= 15 ? .systemRed : agyBar.low <= 40 ? .systemOrange : .labelColor
+                out.append(NSAttributedString(string: "  " + agyBar.text, attributes: [.font: font, .foregroundColor: agyColor]))
+            }
             markStopped(out, font)
             b.attributedTitle = out
         }
-        b.toolTip = "Claude Pro: \(Int(ses.rounded()))% of the 5-hour session used, \(Int(wk.rounded()))% of the week.\nAPI spend today: \(Fmt.money(s.api.today))" + stoppedNote
+        b.toolTip = "Claude Pro: \(Int(ses.rounded()))% of the 5-hour session used, \(Int(wk.rounded()))% of the week used." + agyTip + "\nAPI spend today: \(Fmt.money(s.api.today))" + stoppedNote
     }
 
     private var stopped: [String] { store.projects?.projects.flatMap { $0.down } ?? [] }

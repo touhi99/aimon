@@ -1,18 +1,21 @@
 import AppKit
 import SwiftUI
 
+enum PlanProvider { case claude, antigravity }
+
 struct PlanRing: View {
     @ObservedObject var store: Store
+    var provider: PlanProvider
     var size: CGFloat = 148
 
     var body: some View {
         let l = store.snap?.limits
-        let live = l?.source == "live"
-        let week = live ? l?.weekly?.pct : nil
+        let claude = provider == .claude
+        let week = claude ? l?.weekly?.pct : nil
         let al = store.snap?.agy_limits
         let agyActive = al?.source == "live" || al?.source == "stale"
-        let agyWeekRem = (!live && agyActive) ? (al?.weekly?.remaining_pct ?? al?.session?.remaining_pct) : nil
-        let agy = store.snap?.antigravity
+        let agyWeekRem = (!claude && agyActive) ? (al?.weekly?.remaining_pct ?? al?.session?.remaining_pct) : nil
+        let agy = claude ? nil : store.snap?.antigravity
         let agyToday = agy?.today_tokens ?? 0
         let agyWeek = agy?.week_tokens ?? 0
         let ringValue: Double = if let week {
@@ -46,18 +49,16 @@ struct PlanRing: View {
         } else if agyWeek > 0 {
             Fmt.tokens(agyWeek)
         } else {
-            Fmt.money(store.snap?.api.today ?? 0)
+            "–"
         }
-        let caption: String = if week != nil {
-            size < 100 ? "week" : "plan this week"
+        let caption: String = if claude {
+            size < 100 ? "wk used" : "Claude week used"
         } else if agyWeekRem != nil {
-            size < 100 ? "wk left" : "weekly left"
+            size < 100 ? "wk left" : "agy week left"
         } else if agyToday > 0 {
             "agy today"
-        } else if agyWeek > 0 {
-            "agy 7d"
         } else {
-            "API today"
+            "agy 7d"
         }
         HouseRing(value: ringValue, colors: ringColors, size: size, stroke: size / 11.5) {
             VStack(spacing: 1) {
@@ -76,6 +77,8 @@ struct PlanRing: View {
 struct AlertCard: View {
     let a: Attention
     var action: (() -> Void)?
+    var onDismiss: (() -> Void)?
+    @State private var overDismiss = false
 
     var body: some View {
         let tint = a.level == .red ? Color.hRose : Color.hOrange
@@ -93,14 +96,17 @@ struct AlertCard: View {
                             .lineLimit(1)
                     }
                 }
-                Spacer(minLength: 0)
-                if action != nil {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(Color.hMut)
+                if onDismiss == nil {
+                    Spacer(minLength: 0)
+                    if action != nil {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(Color.hMut)
+                    }
                 }
             }
-            .padding(.horizontal, 15)
+            .padding(.leading, 15)
+            .padding(.trailing, onDismiss == nil ? 15 : 40)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
@@ -111,6 +117,23 @@ struct AlertCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .trailing) {
+            if let onDismiss {
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(overDismiss ? Color.hInk : Color.hMut)
+                        .frame(width: 26, height: 26)
+                        .background(Color.white.opacity(overDismiss ? 0.12 : 0), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 9)
+                .onHover { overDismiss = $0 }
+                .help("Dismiss")
+                .accessibilityLabel("Dismiss")
+            }
+        }
     }
 }
 
@@ -150,7 +173,7 @@ struct OverviewView: View {
             }
             if !store.attention.isEmpty {
                 VStack(spacing: 10) {
-                    ForEach(store.attention) { a in AlertCard(a: a) { go(a.page, a.project) } }
+                    ForEach(store.attention) { a in AlertCard(a: a, action: { go(a.page, a.project) }) }
                 }
             }
             if let p = store.pace { pace(p) }
@@ -158,9 +181,9 @@ struct OverviewView: View {
     }
 
     private var hero: some View {
-        HStack(spacing: 26) {
-            Button { go(0) } label: { PlanRing(store: store, size: 138).contentShape(Circle()) }
-                .buttonStyle(.plain)
+        HStack(spacing: 18) {
+            if store.snap?.claudePlanOn == true { planButton(.claude) }
+            if store.snap?.agyPlanOn == true { planButton(.antigravity) }
             HStack(spacing: 12) {
                 stat(
                     "API this month",
@@ -189,6 +212,11 @@ struct OverviewView: View {
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .housePanel(20)
+    }
+
+    private func planButton(_ provider: PlanProvider) -> some View {
+        Button { go(0) } label: { PlanRing(store: store, provider: provider, size: 118).contentShape(Circle()) }
+            .buttonStyle(.plain)
     }
 
     private func liveStack(_ data: ServicesData) -> some View {

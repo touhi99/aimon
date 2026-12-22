@@ -168,47 +168,31 @@ fn is_error(line: &str) -> bool {
     .any(|w| l.contains(w))
 }
 
-fn launchd_state() -> HashMap<String, (Option<i64>, i64)> {
-    crate::shell::out_of("launchctl", &["list"])
-        .lines()
-        .skip(1)
-        .filter_map(|l| {
-            let mut f = l.split('\t');
-            let pid = f.next()?.parse().ok();
-            let status = f.next()?.parse().unwrap_or(0);
-            Some((f.next()?.to_string(), (pid, status)))
-        })
-        .collect()
+pub fn report() {
+    let (state, plists) = std::thread::scope(|s| {
+        let h = s.spawn(crate::sysprobe::launchd_state);
+        let p = crate::sysprobe::launch_agent_plists();
+        (h.join().expect("launchd probe thread"), p)
+    });
+    let mut c = crate::db::open_db();
+    println!("{}", report_value(&mut c, &state, &plists));
 }
 
-pub fn report() {
-    let mut c = crate::db::open_db();
+pub(crate) fn report_value(
+    c: &mut Connection,
+    state: &HashMap<String, (Option<i64>, i64)>,
+    plists: &[Value],
+) -> Value {
     let now = Local::now().timestamp();
     let (_, repos) = crate::repos::workspace_repos();
-    let state = launchd_state();
     let mut out: Vec<Value> = vec![];
-    let Ok(rd) = fs::read_dir(crate::db::home().join("Library/LaunchAgents")) else {
-        println!("{}", json!({ "dir": log_dir(), "services": out }));
-        return;
-    };
-    let plists: Vec<PathBuf> = rd
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "plist"))
-        .collect();
-    let parsed = crate::shell::par_map(&plists, |p| {
-        serde_json::from_str::<Value>(&crate::shell::out_of(
-            "plutil",
-            &["-convert", "json", "-o", "-", &p.to_string_lossy()],
-        ))
-    });
+    if plists.is_empty() {
+        return json!({ "dir": log_dir(), "services": out });
+    }
     let tx = c
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .expect("begin transaction");
-    for d in parsed {
-        let Ok(d) = d else {
-            continue;
-        };
+    for d in plists {
         let Some(label) = d["Label"].as_str() else {
             continue;
         };
@@ -276,5 +260,5 @@ pub fn report() {
             s["label"].as_str().unwrap_or("").to_string(),
         )
     });
-    println!("{}", json!({ "dir": log_dir(), "services": out }));
+    json!({ "dir": log_dir(), "services": out })
 }

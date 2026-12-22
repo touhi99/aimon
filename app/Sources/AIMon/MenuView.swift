@@ -9,10 +9,33 @@ struct Attention: Identifiable {
     var detail: String
     var page: Int
     var project: String?
+    var dismissal: Dismissal?
     var id: String { text }
 }
 
+struct Dismissal {
+    var key: String
+    var until: Date
+}
+
 extension Store {
+    var menuAttention: [Attention] {
+        attention.filter { a in
+            guard let d = a.dismissal, let until = dismissed[d.key] else { return true }
+            return until <= Date().timeIntervalSince1970
+        }
+    }
+
+    private func untilReset(_ key: String, _ iso: String?) -> Dismissal? {
+        guard let iso, let reset = Fmt.parseISO(iso), reset > Date() else { return nil }
+        return Dismissal(key: "limit|" + key, until: reset)
+    }
+
+    private func untilChanged(_ path: String, _ s: Sec) -> Dismissal {
+        let found = (s.items ?? []).map { "\($0.package) \($0.version) \($0.id)" }.sorted()
+        return Dismissal(key: (["deps", path, String(s.advisories)] + found).joined(separator: "|"), until: .distantFuture)
+    }
+
     var attention: [Attention] {
         var out: [Attention] = []
         for p in projects?.projects ?? [] where !p.down.isEmpty {
@@ -21,14 +44,14 @@ extension Store {
         if let l = snap?.limits, l.source == "live" {
             for (name, lim) in [("5-hour session", l.session), ("weekly", l.weekly)] {
                 if let pct = lim?.pct, pct >= 85 {
-                    out.append(Attention(level: .red, text: "Claude plan \(name) at \(Int(pct.rounded()))%", detail: Fmt.resets(lim?.resets_at), page: 0))
+                    out.append(Attention(level: .red, text: "Claude plan \(name) at \(Int(pct.rounded()))%", detail: Fmt.resets(lim?.resets_at), page: 0, dismissal: untilReset("claude " + name, lim?.resets_at)))
                 }
             }
         }
         if let al = snap?.agy_limits, al.source == "live" {
             for (name, lim) in [("5-hour limit", al.session), ("weekly limit", al.weekly)] {
                 if let rem = lim?.remaining_pct, rem <= 15 {
-                    out.append(Attention(level: .red, text: "Antigravity \(name) at \(Int(rem.rounded()))% left", detail: Fmt.resets(lim?.resets_at), page: 0))
+                    out.append(Attention(level: .red, text: "Antigravity \(name) at \(Int(rem.rounded()))% left", detail: Fmt.resets(lim?.resets_at), page: 0, dismissal: untilReset("agy " + name, lim?.resets_at)))
                 }
             }
         }
@@ -39,7 +62,7 @@ extension Store {
             } else if !s.malware.isEmpty {
                 out.append(Attention(level: .red, text: "\(p.name): malicious package", detail: s.malware.map(\.short).joined(separator: ", "), page: 3, project: p.name))
             } else if s.advisories > 0 {
-                out.append(Attention(level: .amber, text: "\(p.name): \(s.advisories) dependency advisor\(s.advisories == 1 ? "y" : "ies")", detail: s.items.map { $0.count == 1 ? $0[0].short : $0.map(\.package).joined(separator: ", ") } ?? "security scan", page: 3, project: p.name))
+                out.append(Attention(level: .amber, text: "\(p.name): \(s.advisories) dependency advisor\(s.advisories == 1 ? "y" : "ies")", detail: s.items.map { $0.count == 1 ? $0[0].short : $0.map(\.package).joined(separator: ", ") } ?? "security scan", page: 3, project: p.name, dismissal: untilChanged(p.path, s)))
             }
         }
         return out
@@ -94,52 +117,46 @@ struct MenuView: View {
         return FileManager.default.fileExists(atPath: plist.path)
     }
 
-    var body: some View {
-        let claudeOn = store.snap?.limits.source == "live" || store.snap?.limits.source == "stale"
-        let agy = store.snap?.antigravity
-        let al = store.snap?.agy_limits
-        let agyLive = al?.source == "live" || al?.source == "stale"
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 14) {
-                PlanRing(store: store, size: 70)
-                VStack(alignment: .leading, spacing: 3) {
-                    if claudeOn {
-                        Text("Claude plan").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.hInk)
-                        Text(Fmt.resets(store.snap?.limits.weekly?.resets_at)).font(.system(size: 12)).foregroundStyle(Color.hMut)
-                    } else {
-                        Text("Antigravity").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.hInk)
-                        let sub: String = if agyLive, let r = al?.weekly?.resets_at, !Fmt.resets(r).isEmpty {
-                            Fmt.resets(r)
-                        } else if let agy, agy.today_tokens > 0 {
-                            "\(Int((agy.cache_hit * 100).rounded()))% cache · \(Fmt.tokens(agy.week_tokens)) this week"
-                        } else if let agy, agy.week_tokens > 0 {
-                            "\(Fmt.tokens(agy.week_tokens)) tokens this week"
-                        } else {
-                            "No usage today"
-                        }
-                        Text(sub).font(.system(size: 12)).foregroundStyle(Color.hMut)
-                    }
-                }
-                Spacer()
-            }
+    private var claudeRow: some View {
+        let l = store.snap?.limits
+        let stale = l?.source == "stale" ? " · stale" : ""
+        return planRow(.claude, title: "Claude plan" + stale, detail: Fmt.resets(l?.weekly?.resets_at),
+                       session: l?.session?.pct.map { "\(Int($0.rounded()))% used" })
+    }
 
-            if store.snap?.limits.source == "live" {
-                HStack(spacing: 8) {
-                    TodayStat(label: "5-hour session", value: store.snap?.limits.session?.pct.map { "\(Int($0.rounded()))%" } ?? "–")
-                    TodayStat(label: "API today", value: Fmt.money(store.snap?.api.today ?? 0))
-                }
-            } else if !claudeOn {
-                HStack(spacing: 8) {
-                    if agyLive, let sesRem = al?.session?.remaining_pct {
-                        TodayStat(label: "5-hour left", value: "\(Int(sesRem.rounded()))%")
-                        TodayStat(label: "Tokens today", value: Fmt.tokens(agy?.today_tokens ?? 0))
-                        TodayStat(label: "API today", value: Fmt.money(store.snap?.api.today ?? 0))
-                    } else {
-                        TodayStat(label: "Output today", value: Fmt.tokens(agy?.output ?? 0))
-                        TodayStat(label: "API today", value: Fmt.money(store.snap?.api.today ?? 0))
-                    }
-                }
+    private var agyRow: some View {
+        let al = store.snap?.agy_limits
+        let agy = store.snap?.antigravity
+        let live = al?.source == "live" || al?.source == "stale"
+        let stale = al?.source == "stale" ? " · stale" : ""
+        let detail: String = if live, let r = al?.weekly?.resets_at, !Fmt.resets(r).isEmpty {
+            Fmt.resets(r)
+        } else {
+            "\(Fmt.tokens(agy?.week_tokens ?? 0)) tokens this week"
+        }
+        return planRow(.antigravity, title: "Antigravity" + stale, detail: detail,
+                       session: live ? al?.session?.remaining_pct.map { "\(Int($0.rounded()))% left" } : nil)
+    }
+
+    private func planRow(_ provider: PlanProvider, title: String, detail: String, session: String?) -> some View {
+        HStack(spacing: 14) {
+            PlanRing(store: store, provider: provider, size: 60)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.hInk)
+                Text(detail).font(.system(size: 12)).foregroundStyle(Color.hMut)
             }
+            Spacer()
+            if let session {
+                TodayStat(label: "5-hour", value: session).fixedSize()
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if store.snap?.claudePlanOn == true { claudeRow }
+            if store.snap?.agyPlanOn == true { agyRow }
+            TodayStat(label: "API today", value: Fmt.money(store.snap?.api.today ?? 0))
 
             if let sv = store.services {
                 liveStrip(sv)
@@ -178,7 +195,17 @@ struct MenuView: View {
                 .padding(.vertical, 2)
             } else {
                 VStack(spacing: 8) {
-                    ForEach(store.attention) { a in AlertCard(a: a) { openApp(a.page, a.project) } }
+                    ForEach(store.menuAttention) { a in
+                        AlertCard(a: a, action: { openApp(a.page, a.project) }, onDismiss: a.dismissal.map { d in { store.dismiss(d) } })
+                    }
+                    let hidden = store.attention.count - store.menuAttention.count
+                    if hidden > 0 {
+                        HStack(spacing: 6) {
+                            Text("\(hidden) dismissed").foregroundStyle(Color.hMut)
+                            Button("Show") { store.restoreDismissed() }.buttonStyle(.plain).foregroundStyle(Color.hSoft)
+                        }
+                        .font(.system(size: 11.5))
+                    }
                 }
             }
 

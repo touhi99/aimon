@@ -3,7 +3,7 @@ use crate::repos::all_repos;
 use crate::shell::{out_of, par_map};
 use crate::spend::day_start;
 use chrono::{DateTime, Local, NaiveDate, TimeZone};
-use rusqlite::params;
+use rusqlite::{params, Connection};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs::{self};
@@ -123,13 +123,14 @@ pub(crate) fn repo_of_app(
 }
 
 pub(crate) fn usage_report() {
+    let c = open_db();
+    println!("{}", usage_value(&c));
+}
+
+pub(crate) fn usage_value(c: &Connection) -> Value {
     let (ws, repos) = all_repos();
     let Some(ws) = ws else {
-        println!(
-            "{}",
-            serde_json::json!({"since": null, "rows": [], "untracked": []})
-        );
-        return;
+        return serde_json::json!({"since": null, "rows": [], "untracked": []});
     };
     let repos: Vec<_> = repos.into_iter().filter(|r| r.2 != "dropped").collect();
     let cfg = fs::read_to_string(data_dir().join("config.json"))
@@ -144,7 +145,6 @@ pub(crate) fn usage_report() {
                 .push(b.to_string_lossy().to_string());
         }
     }
-    let c = open_db();
     let now = Local::now().timestamp();
     let since: Option<i64> = c
         .query_row("SELECT MIN(ts) FROM uses", [], |r| r.get(0))
@@ -297,8 +297,5 @@ pub(crate) fn usage_report() {
             -r["uses28"].as_i64().unwrap_or(0),
         )
     });
-    println!(
-        "{}",
-        serde_json::json!({"since": since, "rows": rows, "untracked": untracked})
-    );
+    serde_json::json!({"since": since, "rows": rows, "untracked": untracked})
 }
