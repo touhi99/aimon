@@ -30,20 +30,24 @@ struct SpendPage: View {
     var body: some View {
         if let s = store.snap {
             let claudeOn = s.limits.source != "off"
+            let both = claudeOn && s.agyPlanOn
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .top, spacing: 16) {
                     if claudeOn {
                         plan(s).frame(maxWidth: .infinity)
-                    } else {
+                    }
+                    if both || !claudeOn {
                         antigravity(s).frame(maxWidth: .infinity)
                     }
-                    api(s).frame(maxWidth: .infinity)
+                    if !both {
+                        api(s).frame(maxWidth: .infinity)
+                    }
                 }
                 .fixedSize(horizontal: false, vertical: true)
+                if both { api(s) }
                 tokens(s)
                 models(s)
                 projects(s)
-                if claudeOn, (s.antigravity?.week_tokens ?? 0) > 0 { antigravity(s) }
                 if ["live", "off"].contains(s.ollama_limits.source) { ollama(s) }
                 if !claudeOn {
                     HStack {
@@ -143,7 +147,7 @@ struct SpendPage: View {
                     Text(resetText).font(.system(size: 11.5)).foregroundStyle(Color.hMut)
                 }
                 Spacer()
-                Text("\(Int(rem.rounded()))%").font(.system(size: 16, weight: .semibold)).monospacedDigit().foregroundStyle(Color.hInk)
+                Text("\(Int(rem.rounded()))% left").font(.system(size: 16, weight: .semibold)).monospacedDigit().foregroundStyle(Color.hInk)
             }
             GeometryReader { g in
                 ZStack(alignment: .leading) {
@@ -164,7 +168,7 @@ struct SpendPage: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(name).font(.system(size: 13.5)).foregroundStyle(Color.hSoft)
                 Spacer()
-                Text("\(Int(p.rounded()))%").font(.system(size: 24, weight: .semibold)).monospacedDigit().foregroundStyle(Color.hInk)
+                Text("\(Int(p.rounded()))% used").font(.system(size: 24, weight: .semibold)).monospacedDigit().foregroundStyle(Color.hInk)
             }
             GeometryReader { g in
                 ZStack(alignment: .leading) {

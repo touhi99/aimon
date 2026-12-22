@@ -1,6 +1,7 @@
 use crate::db::{data_dir, home};
 use crate::repos::workspace_repos;
-use crate::shell::{out_of, par_map};
+use crate::shell::par_map;
+use crate::sysprobe::{Listener, SysProbe};
 use crate::usage::{app_bundles, repo_of_app};
 use chrono::Local;
 use serde_json::{json, Value};
@@ -18,13 +19,6 @@ struct AgentInfo {
     pid: Option<i64>,
     exit_status: i64,
     has_log: bool,
-}
-
-struct Listener {
-    pid: i64,
-    port: u16,
-    proc_name: String,
-    cwd: String,
 }
 
 struct ProbeResult {
@@ -110,110 +104,13 @@ fn probe_service_port(port: u16, mode: ProbeMode) -> Option<ProbeResult> {
     last
 }
 
-fn launchd_state() -> HashMap<String, (Option<i64>, i64)> {
-    out_of("launchctl", &["list"])
-        .lines()
-        .skip(1)
-        .filter_map(|l| {
-            let mut f = l.split('\t');
-            let pid = f.next()?.parse().ok();
-            let status = f.next()?.parse().unwrap_or(0);
-            Some((f.next()?.to_string(), (pid, status)))
-        })
-        .collect()
-}
-
-fn ps_table() -> Vec<(i64, u64, String, String)> {
-    out_of("ps", &["-Ao", "pid=,rss=,etime=,command="])
-        .lines()
-        .filter_map(|l| {
-            let s = l.trim_start();
-            let (pid_s, rest) = s.split_once(char::is_whitespace)?;
-            let rest = rest.trim_start();
-            let (rss_s, rest) = rest.split_once(char::is_whitespace)?;
-            let rest = rest.trim_start();
-            let (etime, cmd) = rest.split_once(char::is_whitespace)?;
-            Some((
-                pid_s.parse::<i64>().ok()?,
-                rss_s.parse::<u64>().unwrap_or(0),
-                etime.trim().to_string(),
-                cmd.trim().to_string(),
-            ))
-        })
-        .collect()
-}
-
-fn listeners() -> Vec<Listener> {
-    let mut raw: Vec<(i64, String, u16)> = Vec::new();
-    let mut pid: i64 = 0;
-    let mut proc_name = String::new();
-    for l in out_of("lsof", &["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"]).lines() {
-        if let Some(p) = l.strip_prefix('p') {
-            pid = p.parse().unwrap_or(0);
-        } else if let Some(c) = l.strip_prefix('c') {
-            proc_name = c.to_string();
-        } else if let Some(port) = l
-            .strip_prefix('n')
-            .and_then(|n| n.rsplit(':').next())
-            .and_then(|x| x.parse::<u16>().ok())
-        {
-            if pid > 0 {
-                raw.push((pid, proc_name.clone(), port));
-            }
-        }
-    }
-    let mut seen: HashSet<(i64, u16)> = HashSet::new();
-    raw.retain(|(p, _, port)| seen.insert((*p, *port)));
-    if raw.is_empty() {
-        return Vec::new();
-    }
-    let pids: Vec<String> = raw
-        .iter()
-        .map(|(p, _, _)| p.to_string())
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
-    let mut cwds: HashMap<i64, String> = HashMap::new();
-    let mut cur_pid: i64 = 0;
-    for l in out_of("lsof", &["-a", "-d", "cwd", "-Fpn", "-p", &pids.join(",")]).lines() {
-        if let Some(p) = l.strip_prefix('p') {
-            cur_pid = p.parse().unwrap_or(0);
-        } else if let Some(n) = l.strip_prefix('n') {
-            if cur_pid > 0 {
-                cwds.insert(cur_pid, n.to_string());
-            }
-        }
-    }
-    raw.into_iter()
-        .map(|(p, name, port)| Listener {
-            pid: p,
-            port,
-            proc_name: name,
-            cwd: cwds.get(&p).cloned().unwrap_or_default(),
-        })
-        .collect()
-}
-
 fn load_agents(
     repos: &[(String, PathBuf, String)],
     state: &HashMap<String, (Option<i64>, i64)>,
+    plists: &[Value],
 ) -> Vec<AgentInfo> {
-    let Ok(rd) = fs::read_dir(home().join("Library/LaunchAgents")) else {
-        return Vec::new();
-    };
-    let plists: Vec<PathBuf> = rd
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "plist"))
-        .collect();
-    let parsed = par_map(&plists, |p| {
-        serde_json::from_str::<Value>(&out_of(
-            "plutil",
-            &["-convert", "json", "-o", "-", &p.to_string_lossy()],
-        ))
-    });
     let mut out = Vec::new();
-    for d in parsed.into_iter().flatten() {
+    for d in plists {
         let Some(label) = d["Label"].as_str() else {
             continue;
         };
@@ -442,11 +339,15 @@ fn infer_dependencies(nodes: &mut [Value], cfg_deps: &HashMap<String, Vec<String
     }
 }
 
+pub(crate) fn report() {
+    println!("{}", report_value(&SysProbe::collect()));
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "top-level collector assembling one JSON payload"
 )]
-pub(crate) fn report() {
+pub(crate) fn report_value(probe: &SysProbe) -> Value {
     let now = Local::now().timestamp();
     let (ws, repos) = workspace_repos();
     let cfg = fs::read_to_string(data_dir().join("config.json"))
@@ -454,17 +355,17 @@ pub(crate) fn report() {
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .unwrap_or(Value::Null);
     let cfg_deps = load_config_deps(&cfg);
-    let state = launchd_state();
-    let procs = ps_table();
-    let all_listeners = listeners();
-    let agents = load_agents(&repos, &state);
+    let state = &probe.launchd;
+    let procs = &probe.procs;
+    let all_listeners = &probe.listeners;
+    let agents = load_agents(&repos, state, &probe.plists);
 
     let proc_by_pid: HashMap<i64, (u64, &str, &str)> = procs
         .iter()
-        .map(|(pid, rss, etime, cmd)| (*pid, (*rss, etime.as_str(), cmd.as_str())))
+        .map(|p| (p.pid, (p.rss, p.etime.as_str(), p.cmd.as_str())))
         .collect();
     let mut ports_by_pid: HashMap<i64, Vec<&Listener>> = HashMap::new();
-    for l in &all_listeners {
+    for l in all_listeners {
         ports_by_pid.entry(l.pid).or_default().push(l);
     }
 
@@ -752,10 +653,10 @@ pub(crate) fn report() {
             let app_id = format!("app:{app_key}");
             let bundle_str = bundle.to_string_lossy().to_string();
             let marker = format!("{stem}.app/Contents/MacOS/");
-            let running = procs.iter().find(|(_, _, _, cmd)| cmd.contains(&marker));
-            let pid = running.map(|(p, _, _, _)| *p);
-            let mem_mb = running.map(|(_, rss, _, _)| *rss / 1024);
-            let uptime = running.map(|(_, _, e, _)| e.clone());
+            let running = procs.iter().find(|p| p.cmd.contains(&marker));
+            let pid = running.map(|p| p.pid);
+            let mem_mb = running.map(|p| p.rss / 1024);
+            let uptime = running.map(|p| p.etime.clone());
             let mut status = if pid.is_some() { "up" } else { "idle" };
             let mut detail = if let Some(u) = &uptime {
                 format!("desktop app · up {u}")
@@ -839,20 +740,17 @@ pub(crate) fn report() {
         .filter(|n| n["group"] == "infra" && n["status"] == "up")
         .count();
 
-    println!(
-        "{}",
-        json!({
-            "generated": now,
-            "nodes": nodes,
-            "summary": {
-                "up": up,
-                "down": down,
-                "degraded": degraded,
-                "idle": idle,
-                "infra_up": infra_up,
-            }
-        })
-    );
+    json!({
+        "generated": now,
+        "nodes": nodes,
+        "summary": {
+            "up": up,
+            "down": down,
+            "degraded": degraded,
+            "idle": idle,
+            "infra_up": infra_up,
+        }
+    })
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 # Menu bar and window
 
-The menu bar popover is the glance: a ring for the Claude plan's weekly use (or Antigravity's tokens today when Claude plan limits are off), cards for things to act on, and Open AI Monitor. A card appears for a stopped LaunchAgent, a plan limit at 85% or more, or a security finding. A click on a card opens the window at the page and project that shows it.
+The menu bar popover is the glance: a ring for each plan that is on (Claude plan weekly use, Antigravity weekly quota left), cards for things to act on, and Open AI Monitor. A card appears for a stopped LaunchAgent, a plan limit at 85% or more, or a security finding. A click on a card opens the window at the page and project that shows it. A plan limit card can be dismissed until that limit resets, and a dependency card until its findings change; a count of dismissed cards with Show brings them back. Stopped services, secrets and malicious packages cannot be dismissed. The window keeps every card.
 
 The window holds the history and the detail. It is dark, with a sidebar, and shows a Dock icon while open. Each number lives on one page; Overview's figures link to theirs.
 
@@ -31,7 +31,7 @@ Data sources:
 
 ## Spend
 
-Antigravity usage (or Claude plan limits when enabled), API spend per day with earlier months, tokens per day over 14 days, 90 days or a year, the 7-day split by model, and tokens and estimated API cost per project for 7 days: the top 6, then the rest on request. A click on a project shows its tokens per day. Ollama cloud spend is optional. Local models are counted as tokens.
+Claude plan limits and Antigravity usage side by side, API spend per day with earlier months, tokens per day over 14 days, 90 days or a year, the 7-day split by model, and tokens and estimated API cost per project for 7 days: the top 6, then the rest on request. A click on a project shows its tokens per day. Ollama cloud spend is optional. Local models are counted as tokens.
 
 ## Activity
 

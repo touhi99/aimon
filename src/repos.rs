@@ -1,5 +1,6 @@
 use crate::db::{data_dir, home};
 use crate::shell::{out_of, par_map};
+use crate::sysprobe::SysProbe;
 use chrono::{DateTime, Local};
 use rusqlite::Connection;
 use serde_json::Value;
@@ -109,10 +110,13 @@ pub(crate) fn workspace_repos() -> (Option<PathBuf>, Vec<(String, PathBuf, Strin
 }
 
 pub(crate) fn projects_report() {
+    println!("{}", projects_value(&SysProbe::collect()));
+}
+
+pub(crate) fn projects_value(probe: &SysProbe) -> Value {
     let (root, found) = workspace_repos();
     let Some(root) = root else {
-        println!("{}", serde_json::json!({"root": null, "projects": []}));
-        return;
+        return serde_json::json!({"root": null, "projects": []});
     };
     let repos: Vec<PathBuf> = found.iter().map(|f| f.1.clone()).collect();
     let owner = |p: &str| {
@@ -122,104 +126,58 @@ pub(crate) fn projects_report() {
     };
 
     let mut agents: HashMap<usize, (i64, Vec<String>)> = HashMap::new();
-    let listed = out_of("launchctl", &["list"]);
-    let pids: HashMap<&str, &str> = listed
-        .lines()
-        .filter_map(|l| {
-            let mut f = l.split('\t');
-            let pid = f.next()?;
-            f.next()?;
-            Some((f.next()?, pid))
-        })
-        .collect();
-    let procs = out_of("ps", &["-axo", "command="]);
-    if let Ok(rd) = fs::read_dir(home().join("Library/LaunchAgents")) {
-        let plists: Vec<PathBuf> = rd
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|x| x == "plist"))
-            .collect();
-        let parsed = par_map(&plists, |p| {
-            serde_json::from_str::<Value>(&out_of(
-                "plutil",
-                &["-convert", "json", "-o", "-", &p.to_string_lossy()],
-            ))
-        });
-        for d in parsed {
-            let Ok(d) = d else {
-                continue;
-            };
-            let Some(label) = d["Label"].as_str() else {
-                continue;
-            };
-            if d["KeepAlive"].is_null() || d["KeepAlive"] == false {
-                continue;
-            }
-            let prog = d["ProgramArguments"][0]
-                .as_str()
-                .or(d["Program"].as_str())
-                .unwrap_or("");
-            let Some(i) =
-                owner(d["WorkingDirectory"].as_str().unwrap_or("")).or_else(|| owner(prog))
-            else {
-                continue;
-            };
-            let a = agents.entry(i).or_default();
-            let full_cmd = d["ProgramArguments"]
-                .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                })
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| prog.to_string());
-            let base = Path::new(prog)
-                .file_name()
-                .map_or_default(|n| n.to_string_lossy().to_lowercase());
-            let generic_interp = matches!(base.as_str(), "sh" | "zsh" | "bash" | "env" | "node")
-                || base.starts_with("python");
-            let alive = pids.get(label).is_some_and(|p| *p != "-")
-                || (!full_cmd.is_empty()
-                    && if generic_interp {
-                        procs.lines().any(|l| l.starts_with(&full_cmd))
-                    } else {
-                        procs.lines().any(|l| l.starts_with(prog))
-                    });
-            if alive {
-                a.0 += 1;
-            } else {
-                a.1.push(label.to_string());
-            }
+    for d in &probe.plists {
+        let Some(label) = d["Label"].as_str() else {
+            continue;
+        };
+        if d["KeepAlive"].is_null() || d["KeepAlive"] == false {
+            continue;
+        }
+        let prog = d["ProgramArguments"][0]
+            .as_str()
+            .or(d["Program"].as_str())
+            .unwrap_or("");
+        let Some(i) = owner(d["WorkingDirectory"].as_str().unwrap_or("")).or_else(|| owner(prog))
+        else {
+            continue;
+        };
+        let a = agents.entry(i).or_default();
+        let full_cmd = d["ProgramArguments"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| prog.to_string());
+        let base = Path::new(prog)
+            .file_name()
+            .map_or_default(|n| n.to_string_lossy().to_lowercase());
+        let generic_interp = matches!(base.as_str(), "sh" | "zsh" | "bash" | "env" | "node")
+            || base.starts_with("python");
+        let alive = probe
+            .launchd
+            .get(label)
+            .is_some_and(|(pid, _)| pid.is_some())
+            || (!full_cmd.is_empty()
+                && if generic_interp {
+                    probe.procs.iter().any(|p| p.cmd.starts_with(&full_cmd))
+                } else {
+                    probe.procs.iter().any(|p| p.cmd.starts_with(prog))
+                });
+        if alive {
+            a.0 += 1;
+        } else {
+            a.1.push(label.to_string());
         }
     }
 
-    let mut by_pid: HashMap<String, Vec<i64>> = HashMap::new();
-    let mut pid = String::new();
-    for l in out_of("lsof", &["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"]).lines() {
-        if let Some(p) = l.strip_prefix('p') {
-            pid = p.to_string();
-        } else if let Some(port) = l
-            .strip_prefix('n')
-            .and_then(|n| n.rsplit(':').next())
-            .and_then(|x| x.parse().ok())
-        {
-            by_pid.entry(pid.clone()).or_default().push(port);
-        }
-    }
     let mut ports: HashMap<usize, Vec<i64>> = HashMap::new();
-    if !by_pid.is_empty() {
-        let list = by_pid.keys().cloned().collect::<Vec<_>>().join(",");
-        for l in out_of("lsof", &["-a", "-d", "cwd", "-Fpn", "-p", &list]).lines() {
-            if let Some(p) = l.strip_prefix('p') {
-                pid = p.to_string();
-            } else if let Some(i) = l.strip_prefix('n').and_then(owner) {
-                ports
-                    .entry(i)
-                    .or_default()
-                    .extend(by_pid.get(&pid).cloned().unwrap_or_default());
-            }
+    for l in &probe.listeners {
+        if let Some(i) = owner(&l.cwd) {
+            ports.entry(i).or_default().push(i64::from(l.port));
         }
     }
 
@@ -280,10 +238,7 @@ pub(crate) fn projects_report() {
             r["name"].as_str().unwrap_or("").to_lowercase(),
         )
     });
-    println!(
-        "{}",
-        serde_json::json!({"root": root.to_string_lossy(), "projects": rows})
-    );
+    serde_json::json!({"root": root.to_string_lossy(), "projects": rows})
 }
 
 pub(crate) fn security_report() {

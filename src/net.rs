@@ -124,6 +124,10 @@ pub(crate) fn is_ai_proc(n: &str) -> bool {
 }
 
 pub(crate) fn net_report(c: &Connection) {
+    println!("{}", net_value(c));
+}
+
+pub(crate) fn net_value(c: &Connection) -> Value {
     use serde_json::json;
     let now = Local::now().timestamp();
     let nettop_out = std::process::Command::new("nettop")
@@ -371,8 +375,5 @@ pub(crate) fn net_report(c: &Connection) {
             -(p["in"].as_i64().unwrap_or(0) + p["out"].as_i64().unwrap_or(0)),
         )
     });
-    println!(
-        "{}",
-        json!({"procs": procs.into_iter().take(12).collect::<Vec<_>>(), "since": now - 86400})
-    );
+    json!({"procs": procs.into_iter().take(12).collect::<Vec<_>>(), "since": now - 86400})
 }

@@ -77,6 +77,10 @@ pub(crate) fn sessions_in(
 }
 
 pub(crate) fn trace_report(c: &Connection) {
+    println!("{}", trace_value(c));
+}
+
+pub(crate) fn trace_value(c: &Connection) -> Value {
     use serde_json::json;
     let aliases = load_aliases();
     let now = Local::now().timestamp();
@@ -138,8 +142,5 @@ pub(crate) fn trace_report(c: &Connection) {
         .map(|(k, d)| json!({"day": day_starts[k], "calls": d.0, "exit": d.1, "blocked": d.2, "error": d.3}))
         .collect();
     let recent: Vec<Value> = all.iter().take(40).map(|f| json!({"tool": f.0, "arg": f.1, "msg": f.2, "kind": fail_kind(&f.2), "ts": f.3, "project": aliases.get(&f.4).cloned().unwrap_or(f.4.clone())})).collect();
-    println!(
-        "{}",
-        json!({"sessions": sessions, "tools_24h": n24, "errors_24h": e24, "top_24h": top24, "kinds_24h": kinds, "recent_fails": recent, "daily": fails_daily})
-    );
+    json!({"sessions": sessions, "tools_24h": n24, "errors_24h": e24, "top_24h": top24, "kinds_24h": kinds, "recent_fails": recent, "daily": fails_daily})
 }

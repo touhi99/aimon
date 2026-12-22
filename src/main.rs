@@ -1,3 +1,4 @@
+mod bundle;
 mod db;
 mod history;
 mod limits;
@@ -10,6 +11,7 @@ mod services;
 mod shell;
 mod snapshot;
 mod spend;
+mod sysprobe;
 mod tokens;
 mod trace;
 mod usage;
@@ -40,7 +42,7 @@ fn exit_quietly_on_closed_stdout() {
     }));
 }
 
-const USAGE: &str = "usage: aimon [today | by-project N | by-model N | month [N] | tokens [DAYS] | fails N | sessions DAY_TS | netdays N | commits PATH | logs | services | snapshot | trace | net | scan | log ...]\n       aimon usage | pace | projects | security | use <target> | config <claude_limits|agy_limits|ollama> <on|off> | config workspace <folder> | config scanner <executable|off> [hour]";
+const USAGE: &str = "usage: aimon [today | by-project N | by-model N | month [N] | tokens [DAYS] | fails N | sessions DAY_TS | netdays N | commits PATH | logs | services | snapshot | bundle [--usage] [--full] | trace | net | scan | log ...]\n       aimon usage | pace | projects | security | use <target> | config <claude_limits|agy_limits|ollama> <on|off> | config workspace <folder> | config scanner <executable|off> [hour]";
 
 fn main() {
     exit_quietly_on_closed_stdout();
@@ -96,6 +98,7 @@ fn main() {
                 | "scan"
                 | "log"
                 | "snapshot"
+                | "bundle"
                 | "trace"
                 | "net"
                 | "fails"
@@ -122,6 +125,13 @@ fn main() {
         Some("scan") => {}
         Some("log") => log_cmd(&a),
         Some("snapshot") => snapshot(&c),
+        Some("bundle") => bundle::report(
+            &mut c,
+            &bundle::BundleOptions {
+                include_usage: a.iter().any(|x| x == "--usage"),
+                include_full: a.iter().any(|x| x == "--full"),
+            },
+        ),
         Some("trace") => trace_report(&c),
         Some("net") => net_report(&c),
         Some("fails") => history::fails(&c, days.max(7)),

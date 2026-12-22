@@ -1,5 +1,5 @@
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, TimeZone};
-use rusqlite::params;
+use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -108,7 +108,7 @@ enum LogFormat {
     Antigravity,
 }
 
-fn run_lengths(from: NaiveDate) -> BTreeMap<NaiveDate, Vec<i64>> {
+fn run_lengths(c: &mut Connection, from: NaiveDate) -> BTreeMap<NaiveDate, Vec<i64>> {
     let cutoff = SystemTime::now() - std::time::Duration::from_hours(24 * 7 * 9);
     let mut weeks: BTreeMap<NaiveDate, Vec<i64>> = BTreeMap::new();
     let mut sources: Vec<(std::path::PathBuf, i64, LogFormat)> = vec![];
@@ -144,7 +144,6 @@ fn run_lengths(from: NaiveDate) -> BTreeMap<NaiveDate, Vec<i64>> {
     if sources.is_empty() {
         return weeks;
     }
-    let mut c = crate::db::open_db();
     let tx = c
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .expect("begin transaction");
@@ -212,8 +211,13 @@ fn commit_days(path: &std::path::Path) -> Vec<String> {
 }
 
 pub fn report() {
+    let mut c = crate::db::open_db();
+    println!("{}", report_value(&mut c));
+}
+
+pub(crate) fn report_value(c: &mut Connection) -> Value {
     let from = monday(Local::now().date_naive()) - Duration::days(7 * (WEEKS - 1));
-    let runs = run_lengths(from);
+    let runs = run_lengths(c, from);
     let weeks: Vec<Value> = (0..WEEKS)
         .map(|k| from + Duration::days(7 * k))
         .map(|w| {
@@ -240,11 +244,8 @@ pub fn report() {
         .collect();
     projects.sort_by_key(|p| std::cmp::Reverse(p["commit_days28"].as_u64().unwrap_or(0)));
     let maintained = projects.iter().filter(|p| p["maintained"] == true).count();
-    println!(
-        "{}",
-        json!({"weeks": weeks,
-               "maintained": maintained, "projects_total": projects.len(),
-               "maintained_rule": format!("commits on {MAINTAINED_DAYS}+ days in the last 28"),
-               "projects": projects})
-    );
+    json!({"weeks": weeks,
+           "maintained": maintained, "projects_total": projects.len(),
+           "maintained_rule": format!("commits on {MAINTAINED_DAYS}+ days in the last 28"),
+           "projects": projects})
 }
