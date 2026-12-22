@@ -1,6 +1,6 @@
 # Menu bar and window
 
-The menu bar popover is the glance: a ring for each plan that is on (Claude plan weekly use, Antigravity weekly quota left), cards for things to act on, and Open AI Monitor. A card appears for a stopped LaunchAgent, a plan limit at 85% or more, or a security finding. A click on a card opens the window at the page and project that shows it. A plan limit card can be dismissed until that limit resets, and a dependency card until its findings change; a count of dismissed cards with Show brings them back. Stopped services, secrets and malicious packages cannot be dismissed. The window keeps every card.
+The menu bar popover is the glance: a ring for each plan that is on (Claude plan weekly use, Antigravity weekly quota left), cards for things to act on, and Open AI Monitor. A card appears for a stopped LaunchAgent, a plan limit at 85% or more, or a security finding. A click on a card opens the window at the page and project that shows it. A plan limit card can be dismissed until that limit resets, and a dependency card until its findings change; a count of dismissed cards with Show brings them back. Stopped services, secrets and malicious packages cannot be dismissed. The Overview page shows the same cards and shares the dismissals, and a dismissed card no longer counts in the sidebar badge.
 
 The window holds the history and the detail. It is dark, with a sidebar, and shows a Dock icon while open. Each number lives on one page; Overview's figures link to theirs.
 

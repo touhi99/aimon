@@ -19,7 +19,7 @@ struct Dismissal {
 }
 
 extension Store {
-    var menuAttention: [Attention] {
+    var activeAttention: [Attention] {
         attention.filter { a in
             guard let d = a.dismissal, let until = dismissed[d.key] else { return true }
             return until <= Date().timeIntervalSince1970
@@ -194,19 +194,7 @@ struct MenuView: View {
                 }
                 .padding(.vertical, 2)
             } else {
-                VStack(spacing: 8) {
-                    ForEach(store.menuAttention) { a in
-                        AlertCard(a: a, action: { openApp(a.page, a.project) }, onDismiss: a.dismissal.map { d in { store.dismiss(d) } })
-                    }
-                    let hidden = store.attention.count - store.menuAttention.count
-                    if hidden > 0 {
-                        HStack(spacing: 6) {
-                            Text("\(hidden) dismissed").foregroundStyle(Color.hMut)
-                            Button("Show") { store.restoreDismissed() }.buttonStyle(.plain).foregroundStyle(Color.hSoft)
-                        }
-                        .font(.system(size: 11.5))
-                    }
-                }
+                AlertList(store: store, spacing: 8, open: openApp)
             }
 
             HStack(spacing: 8) {
