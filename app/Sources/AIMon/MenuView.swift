@@ -44,17 +44,18 @@ extension Store {
         if let l = snap?.limits, l.source == "live" {
             for (name, lim) in [("5-hour session", l.session), ("weekly", l.weekly)] {
                 if let pct = lim?.pct, pct >= 85 {
-                    out.append(Attention(level: .red, text: "Claude plan \(name) at \(Int(pct.rounded()))%", detail: Fmt.resets(lim?.resets_at), page: 0, dismissal: untilReset("claude " + name, lim?.resets_at)))
+                    out.append(Attention(level: .red, text: "Claude plan \(name) at \(Int(pct.rounded()))% used", detail: Fmt.resets(lim?.resets_at), page: 0, dismissal: untilReset("claude " + name, lim?.resets_at)))
                 }
             }
         }
         if let al = snap?.agy_limits, al.source == "live" {
             for (name, lim) in [("5-hour limit", al.session), ("weekly limit", al.weekly)] {
-                if let rem = lim?.remaining_pct, rem <= 15 {
-                    out.append(Attention(level: .red, text: "Antigravity \(name) at \(Int(rem.rounded()))% left", detail: Fmt.resets(lim?.resets_at), page: 0, dismissal: untilReset("agy " + name, lim?.resets_at)))
+                if let pct = lim?.pct, pct >= 85 {
+                    out.append(Attention(level: .red, text: "Antigravity \(name) at \(Int(pct.rounded()))% used", detail: Fmt.resets(lim?.resets_at), page: 0, dismissal: untilReset("agy " + name, lim?.resets_at)))
                 }
             }
         }
+        out += hardware?.warnings ?? []
         for p in projects?.projects ?? [] {
             guard let s = p.security else { continue }
             if s.secrets > 0 {
@@ -94,10 +95,11 @@ extension Store {
 private struct TodayStat: View {
     var label: String
     var value: String
+    var tint: Color = .hInk
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.system(size: 10.5, weight: .medium)).foregroundStyle(Color.hMut)
-            Text(value).font(.system(size: 14, weight: .semibold).monospacedDigit()).foregroundStyle(Color.hInk)
+            Text(label).font(.system(size: 10.5, weight: .medium)).foregroundStyle(Color.hMut).lineLimit(1)
+            Text(value).font(.system(size: 14, weight: .semibold).monospacedDigit()).foregroundStyle(tint).lineLimit(1).minimumScaleFactor(0.8)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -135,7 +137,7 @@ struct MenuView: View {
             "\(Fmt.tokens(agy?.week_tokens ?? 0)) tokens this week"
         }
         return planRow(.antigravity, title: "Antigravity" + stale, detail: detail,
-                       session: live ? al?.session?.remaining_pct.map { "\(Int($0.rounded()))% left" } : nil)
+                       session: live ? al?.session?.pct.map { "\(Int($0.rounded()))% used" } : nil)
     }
 
     private func planRow(_ provider: PlanProvider, title: String, detail: String, session: String?) -> some View {
@@ -156,7 +158,14 @@ struct MenuView: View {
         VStack(alignment: .leading, spacing: 14) {
             if store.snap?.claudePlanOn == true { claudeRow }
             if store.snap?.agyPlanOn == true { agyRow }
-            TodayStat(label: "API today", value: Fmt.money(store.snap?.api.today ?? 0))
+            HStack(spacing: 8) {
+                TodayStat(label: "API today", value: Fmt.money(store.snap?.api.today ?? 0)).fixedSize(horizontal: store.hardware != nil, vertical: false)
+                if let hw = store.hardware {
+                    Button { openApp(8, nil) } label: { hardwareStrip(hw) }
+                        .buttonStyle(.plain)
+                        .help("Open Hardware")
+                }
+            }
 
             if let sv = store.services {
                 liveStrip(sv)
@@ -252,6 +261,15 @@ struct MenuView: View {
         .frame(width: 376)
         .background(Color.hBg)
         .environment(\.colorScheme, .dark)
+    }
+
+    private func hardwareStrip(_ hw: HardwareReading) -> some View {
+        HStack(spacing: 8) {
+            TodayStat(label: hw.fanOn ? "Fan on" : "Power", value: Fmt.watts(hw.systemWatts), tint: hw.heatTint)
+            TodayStat(label: "Memory", value: hw.memoryWord, tint: hw.memoryTint)
+            TodayStat(label: "SSD free", value: Fmt.size(hw.driveFree), tint: hw.driveTint)
+        }
+        .contentShape(Rectangle())
     }
 
     private func liveStrip(_ data: ServicesData) -> some View {

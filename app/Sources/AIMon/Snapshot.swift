@@ -1,7 +1,7 @@
 import Foundation
 
 struct Snapshot: Codable {
-    struct Limit: Codable { var pct: Double?; var remaining_pct: Double?; var resets_at: String? }
+    struct Limit: Codable { var pct: Double?; var resets_at: String? }
     struct Limits: Codable {
         var source: String
         var fetched: Int?
@@ -13,7 +13,6 @@ struct Snapshot: Codable {
         var name: String
         var window: String
         var pct: Double
-        var remaining_pct: Double
         var resets_at: String?
     }
     struct AgyGroup: Codable, Identifiable {
@@ -311,6 +310,12 @@ final class Store: ObservableObject {
     @Published var usage: UseData?
     @Published var pace: PaceData?
     @Published var services: ServicesData?
+    @Published var hardware: HardwareReading?
+    @Published var hardwareTrail: [HardwareReading] = []
+    @Published var hardwareHistory: HardwareHistory?
+    @Published var hardwareHours = 24
+    @Published var fanRun: HardwareHistory.FanRun?
+    @Published var fanRunHistory: HardwareHistory?
     @Published var lastRefresh: Date?
     @Published var isRefreshing = false
     @Published var dismissed = UserDefaults.standard.dictionary(forKey: "dismissed") as? [String: Double] ?? [:]
@@ -322,11 +327,16 @@ final class Store: ObservableObject {
     var isUIVisible: Bool = false {
         didSet {
             if isUIVisible && !oldValue {
+                hardwareTrail = recentHardware
+                hardware = recentHardware.last
+                loadHardware()
                 refresh(forceFull: true)
             }
         }
     }
 
+    private let sampler = HardwareSampler()
+    private var recentHardware: [HardwareReading] = []
     private var timer: Timer?
     private var liveTimer: Timer?
     private var scannerTimer: Timer?
@@ -366,6 +376,40 @@ final class Store: ObservableObject {
                 self.refreshServices()
             }
         }
+    }
+
+    func startHardware(recording: Bool) {
+        let bin = binary
+        sampler.start { reading in
+            Task { @MainActor in
+                self.recentHardware = self.recentHardware.suffix(59) + [reading]
+                guard self.isUIVisible else { return }
+                self.hardware = reading
+                self.hardwareTrail = self.recentHardware
+            }
+        } onMinute: { minute in
+            guard recording else { return }
+            _ = Store.run(bin, ["hardware", "add", minute])
+            Task { @MainActor in if self.isUIVisible { self.loadHardware() } }
+        }
+    }
+
+    func setHardwareHours(_ hours: Int) {
+        hardwareHours = hours
+        showFanRun(nil)
+        loadHardware()
+    }
+
+    func loadHardware() {
+        let hours = hardwareHours
+        fetch(["hardware", "\(hours)"], HardwareHistory.self) { if self.hardwareHours == hours { self.hardwareHistory = $0 } }
+    }
+
+    func showFanRun(_ run: HardwareHistory.FanRun?) {
+        fanRun = run
+        fanRunHistory = nil
+        guard let run else { return }
+        fetch(["hardware", "\(run.start - 180)", "\(run.stop)"], HardwareHistory.self) { if self.fanRun?.id == run.id { self.fanRunHistory = $0 } }
     }
 
     func startScanner() {

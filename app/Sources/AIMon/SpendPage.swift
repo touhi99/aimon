@@ -136,8 +136,8 @@ struct SpendPage: View {
     }
 
     private func agyGauge(_ b: Snapshot.AgyBucket) -> some View {
-        let rem = b.remaining_pct
-        let tint: [Color] = rem <= 15 ? [.hOrange, .hRose] : rem <= 40 ? [.hAmber, .hOrange] : [emerald, emerald.opacity(0.8)]
+        let p = b.pct
+        let tint: [Color] = p >= 85 ? [.hOrange, .hRose] : [emerald, emerald.opacity(0.8)]
         let label = b.window == "5h" ? "5-hour" : b.window == "weekly" ? "Weekly" : b.name
         let resetText = Fmt.resets(b.resets_at)
         return VStack(alignment: .leading, spacing: 4) {
@@ -147,13 +147,13 @@ struct SpendPage: View {
                     Text(resetText).font(.system(size: 11.5)).foregroundStyle(Color.hMut)
                 }
                 Spacer()
-                Text("\(Int(rem.rounded()))% left").font(.system(size: 16, weight: .semibold)).monospacedDigit().foregroundStyle(Color.hInk)
+                Text("\(Int(p.rounded()))% used").font(.system(size: 16, weight: .semibold)).monospacedDigit().foregroundStyle(Color.hInk)
             }
             GeometryReader { g in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.white.opacity(0.06))
                     Capsule().fill(LinearGradient(colors: tint, startPoint: .leading, endPoint: .trailing))
-                        .frame(width: max(6, g.size.width * min(max(rem, 0), 100) / 100))
+                        .frame(width: max(6, g.size.width * min(max(p, 0), 100) / 100))
                         .shadow(color: tint[0].opacity(0.35), radius: 3)
                 }
             }

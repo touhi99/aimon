@@ -23,6 +23,7 @@ The built-in usage text only lists `today|by-project|by-model|scan`; the other c
 | Agent run length per week, projects maintained (commits on 5+ days in 28) | `aimon pace` |
 | Per project: services running or down, ports, unpushed work | `aimon projects` |
 | Secret and advisory scan results | `aimon security` |
+| What heats the Mac, fan periods, GPU, CPU, memory, SSD history | `aimon hardware [HOURS]` or `aimon hardware FROM TO` (Unix seconds) |
 | Record a use of a project | `aimon use <folder\|thread> [--via web\|cli]` |
 | Enable plan limits or Ollama spend | `aimon config <claude_limits\|ollama> <on\|off>` |
 | Set the projects folder when Backtrail is not installed | `aimon config workspace <folder>` |
