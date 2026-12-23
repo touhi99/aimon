@@ -9,14 +9,15 @@ A Mac app that shows what coding agents and the services they build are doing ac
 <img src="docs/projects-dark.png" alt="The Projects page" width="540">
 </p>
 
+- **Overview**: plan use, what is running, cards for what needs action, and 8-week trends.
+- **Live Apps**: a map of running apps, LaunchAgents, dev servers and local model servers, with ports and latency.
 - **Projects**: one card per git repository with commit days, its LaunchAgents and ports, push state and security
   findings.
 - **Hardware**: power, fan, GPU, CPU, memory, SSD and battery over time, and the apps behind them.
 - **Network**: outbound connections per process and host.
 - **Activity**: Claude Code and Antigravity sessions, tool calls and failures.
-- **Spend**: tokens and estimated cost per project and model.
+- **Spend**: Claude and Antigravity plan limits, API spend, and tokens per project and model.
 - **Logs**: each LaunchAgent's log, with exit status and recent errors.
-- **Overview**: cards for what needs action, and 8-week trends.
 
 Details: [docs/tabs.md](docs/tabs.md).
 
@@ -34,6 +35,8 @@ cd aimon
 ./build.sh
 ./install.sh
 ```
+
+The `aimon` command is built at `target/release/aimon`; link it into a folder on `PATH`.
 
 ## Usage
 
