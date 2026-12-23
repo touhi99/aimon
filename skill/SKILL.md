@@ -7,7 +7,6 @@ description: Query AI Monitor (aimon) from the shell. Use for questions about ne
 
 `aimon` (in `~/.local/bin`) reads the same data as the menu bar app. Every command prints JSON or a table to stdout.
 Run commands from any folder. Commands that scan first print `scanned N files, M usage rows` to stderr; ignore it.
-The built-in usage text only lists `today|by-project|by-model|scan`; the other commands below exist too.
 
 ## Which command
 
@@ -22,10 +21,13 @@ The built-in usage text only lists `today|by-project|by-model|scan`; the other c
 | Which projects are used, stale, untracked | `aimon usage` |
 | Agent run length per week, projects maintained (commits on 5+ days in 28) | `aimon pace` |
 | Per project: services running or down, ports, unpushed work | `aimon projects` |
+| Running apps, services, dev servers and model servers, with ports and latency | `aimon services` |
+| Local model requests, tokens and busy time (oMLX) | `aimon local [DAYS]` |
+| LaunchAgent logs, exit status, recent errors | `aimon logs` |
 | Secret and advisory scan results | `aimon security` |
 | What heats the Mac, fan periods, GPU, CPU, memory, SSD history | `aimon hardware [HOURS]` or `aimon hardware FROM TO` (Unix seconds) |
 | Record a use of a project | `aimon use <folder\|thread> [--via web\|cli]` |
-| Enable plan limits or Ollama spend | `aimon config <claude_limits\|ollama> <on\|off>` |
+| Enable plan limits or Ollama spend | `aimon config <claude_limits\|agy_limits\|ollama> <on\|off>` |
 | Set the projects folder when Backtrail is not installed | `aimon config workspace <folder>` |
 
 `aimon usage` is project usage (days used), not spend. `aimon pace` reads run length from `~/.claude/projects` (prompt to last agent reply, p50 and p90 seconds). Spend is `today`, `by-project`, `by-model`, `month`.

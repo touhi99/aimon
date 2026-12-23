@@ -1,21 +1,27 @@
 # Menu bar and window
 
-The menu bar popover is the glance: a ring for each plan that is on (Claude plan weekly use, Antigravity weekly use), a row with API spend today, power, memory and free SSD space, cards for things to act on, and Open AI Monitor. A card appears for a stopped LaunchAgent, a plan limit at 85% or more, a security finding, a Mac slowed by heat, full memory, or less than 50 GB free on the SSD. A click on a card opens the window at the page and project that shows it. A plan limit card can be dismissed until that limit resets, and a dependency card until its findings change; a count of dismissed cards with Show brings them back. Stopped services, secrets and malicious packages cannot be dismissed. The Overview page shows the same cards and shares the dismissals, and a dismissed card no longer counts in the sidebar badge.
+The menu bar popover is the glance: a ring for each plan that is on (Claude plan weekly use, Antigravity weekly use), a row with API spend today, power, memory and free SSD space, the live stack of running apps and services, the three projects agents used most today, and cards for things to act on. A card appears for a stopped LaunchAgent, a plan limit at 85% or more, a security finding, a Mac slowed by heat, full memory, or less than 50 GB free on the SSD. A click on a card opens the window at the page and project that shows it. A plan limit card can be dismissed until that limit resets, and a dependency card until its findings change; a count of dismissed cards with Show brings them back. Stopped services, secrets and malicious packages cannot be dismissed. The Overview page shows the same cards and shares the dismissals, and a dismissed card no longer counts in the sidebar badge.
 
 The window holds the history and the detail. It is dark, with a sidebar, and shows a Dock icon while open. Each number lives on one page; Overview's figures link to theirs.
 
 ## Overview
 
-The plan ring, API spend this month, tokens in 7 days and failed tool calls in 24 hours, each a link to its page. Below, a live stack strip showing running local services, apps and model servers, the attention cards and two cards for the last 8 weeks, from `aimon pace`:
+![The Overview page](overview-dark.png)
+
+A ring for each plan that is on, API spend this month, tokens in 7 days and failed tool calls in 24 hours, each a link to its page. Below, a live stack strip showing running local services, apps and model servers, the attention cards and two cards for the last 8 weeks, from `aimon pace`:
 
 - Agent works alone: the 90th percentile of run length, the time from a prompt to the agent's last reply before the next prompt, read from Claude Code and Antigravity session logs.
 - Projects kept alive: repositories with commits on 5 or more days in the last 28.
 
 ## Live Apps
 
+![The Live Apps page](apps-dark.png)
+
 A live topology map and card grid of every local dev app, LaunchAgent service, listening dev server and local model server (`oMLX`, `Ollama`, `LM Studio`), updated every 5 seconds while the window or popover is open via `aimon services`. Multi-port hosts (such as `dev.agents.host`) expand into individual services with loopback HTTP health latencies, dependency lines between apps, services and models, and one-click actions to open URLs, focus apps or jump to logs.
 
 ## Hardware
+
+![The Hardware page](hardware-dark.png)
 
 One sentence says whether the fan is on and which app caused it. Six tiles below show power, GPU, CPU, memory, SSD and battery; the selected tile sets the chart and the list of apps, for 1 hour, 24 hours or 7 days. The heat chart splits the Mac's power into GPU, apps on the CPU, and the rest, and shades the times the fan ran. A click on a fan period limits the app list to that period and the 3 minutes before it. A gap in a chart is time when aimon was not running or the Mac slept.
 
@@ -25,7 +31,7 @@ One sentence says whether the fan is on and which app caused it. Six tiles below
 
 ![The Projects page](projects-dark.png)
 
-Every repository of a Backtrail thread that is not dropped, plus every other git repository at the top of the workspace. Without Backtrail, the workspace is the folder set with `aimon config workspace <folder>` and every git repository at its top level is listed. Repositories are grouped as in development, built, and parked and other. A card shows the repository's commit days in the last 28 as a strip (orange below 5 days), its running service and port, push state, time in its app in the last 7 days and a shield for a security finding. A click opens one panel under the group: commit days, a year of commit days from git, time in its app, services, git state, stopped agents, the security finding and a year of days in its app.
+Every repository of a Backtrail thread that is not dropped, plus every other git repository at the top of the workspace. Without Backtrail, the workspace is the folder set with `aimon config workspace <folder>` and every git repository at its top level is listed. Repositories are grouped as in development, built, and parked and other. A card shows the repository's commit days in the last 28 as a strip (orange below 5 days), its running service and port, push state, time in its app in the last 7 days and a shield for a security finding. A click opens one panel under the group: commit days, time in its app, services, git state, stopped agents, the security finding, and bar charts of commits and app time (or app opens) per day for up to a year.
 
 Data sources:
 

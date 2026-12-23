@@ -6,7 +6,7 @@ A Mac app that shows what coding agents and the services they build are doing ac
 
 <p align="center">
 <img src="docs/popover-dark.png" alt="The menu bar popover" width="300">
-<img src="docs/projects-dark.png" alt="The Projects page" width="540">
+<img src="docs/overview-dark.png" alt="The Overview page" width="540">
 </p>
 
 - **Overview**: plan use, what is running, cards for what needs action, and 8-week trends.
