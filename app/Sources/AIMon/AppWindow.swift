@@ -2,7 +2,10 @@ import SwiftUI
 
 final class Nav: ObservableObject {
     @Published var page = Int(ProcessInfo.processInfo.environment["AIMON_TAB"] ?? "") ?? 6
-    @Published var project = ProcessInfo.processInfo.environment["AIMON_OPEN"]
+    @Published var tile = HardwareTile(rawValue: ProcessInfo.processInfo.environment["AIMON_TILE"] ?? "") ?? .heat
+    @Published var project = ProcessInfo.processInfo.environment["AIMON_OPEN"] {
+        didSet { if let chosen = project.flatMap(HardwareTile.init(rawValue:)) { tile = chosen } }
+    }
 }
 
 private struct PageEntry: Identifiable {
@@ -19,6 +22,7 @@ struct AppWindowView: View {
     private let entries = [
         PageEntry(id: 6, label: "Overview", subtitle: "Health, usage, and active workspace pulse", icon: "square.grid.2x2.fill"),
         PageEntry(id: 7, label: "Live Apps", subtitle: "Running services, desktop apps, ports, and local models", icon: "circle.hexagongrid.fill"),
+        PageEntry(id: 8, label: "Hardware", subtitle: "Heat, GPU, CPU, memory, SSD and battery, and the apps behind them", icon: "cpu.fill"),
         PageEntry(id: 3, label: "Projects", subtitle: "Repositories, commits, ports, and app time", icon: "folder.fill"),
         PageEntry(id: 0, label: "Spend", subtitle: "Plan limits, API spend, and token trends", icon: "chart.bar.fill"),
         PageEntry(id: 1, label: "Activity", subtitle: "Agent sessions, tool calls, and failure breakdown", icon: "waveform.path.ecg"),
@@ -50,6 +54,7 @@ struct AppWindowView: View {
                         case 3: ProjectsPage(store: store, nav: nav)
                         case 5: LogsPage(store: store, nav: nav)
                         case 7: AppsPage(store: store, nav: nav)
+                        case 8: HardwarePage(store: store, nav: nav)
                         default: OverviewView(store: store, nav: nav)
                         }
                     }
@@ -199,6 +204,8 @@ struct AppWindowView: View {
             } else if s.up > 0 {
                 badgePill("\(s.up)", tint: emerald)
             }
+        } else if id == 8, store.hardware?.fanOn == true {
+            badgePill("Fan on", tint: .hOrange)
         } else if id == 5, let logs = store.logs {
             let failing = logs.services.filter(\.failing).count
             if failing > 0 {

@@ -6,7 +6,8 @@ Reasons behind rules in the code that names alone do not carry.
 
 - Schema v3 added the `tools` table and cleared the stored file offsets once, so old logs are read again for tool calls. Calls are upserted, so rows are not counted twice.
 - Schema v4 stores the input of each tool call and the reason it failed.
-- Schema v5 adds `calls(session)` and `spent(key, day)` indexes, tracks inbox byte offsets in `files`, and skips schema DDL once `user_version >= 5`.
+- Schema v5 adds `calls(session)` and `spent(key, day)` indexes, tracks inbox byte offsets in `files`, and skips schema DDL once the version is current.
+- Schema v6 adds `hw` (one row per minute, kept 90 days) and `hwapp` (per app and minute, kept 8 days).
 - One `calls` row holds ts, source, project, model, inp, out, cread, cw5, cw1, kind and `cost_override`.
 
 ## Claude Code logs
@@ -27,7 +28,7 @@ Reasons behind rules in the code that names alone do not carry.
 - Workspace paths come from `conversation_summaries.db` (opened read-only) with `history.jsonl` as fallback; child conversations inherit their parent's workspace when their own URI list is empty.
 - Tool calls in a `PLANNER_RESPONSE` at `step_index` S map to result steps at S+1, S+2, ..., so failures in later `GENERIC` steps update the matching tool row without cross-scan state.
 - Antigravity calls are stored with `source='antigravity'` and `kind='antigravity_sub'`, counted in tokens, projects, models, sessions and autonomous run lengths (`pace`).
-- Antigravity quota comes from `agy usage --json` (resolved in `~/.local/bin`, `~/.gemini/antigravity-cli/bin`, Homebrew and `PATH`), cached for 3 minutes in `agy_limits.json` with a 5-minute failure backoff and stale fallback. Remaining percentages are shown directly to match `/usage`.
+- Antigravity quota comes from `agy usage --json` (resolved in `~/.local/bin`, `~/.gemini/antigravity-cli/bin`, Homebrew and `PATH`), cached for 3 minutes in `agy_limits.json` with a 5-minute failure backoff and stale fallback. The app shows every plan limit as percent used, so the remaining values from `agy` are converted.
 
 ## Project names
 
@@ -48,6 +49,17 @@ Reasons behind rules in the code that names alone do not carry.
 - Byte counts are `nettop`'s cumulative counters, diffed between runs. Hosts come from `lsof` and reverse DNS, cached, a few new lookups per run. macOS does not expose domain names without root.
 - Hostnames of services the AI tools use are resolved forward every 6 hours, so their IPs get a real name.
 - A recognised host belongs to a well-known provider or CDN. Recognised does not mean safe: a CDN hosts anyone's content.
+
+## Hardware
+
+- The app samples in process every 5 seconds and hands one finished minute to `aimon hardware add`, so no helper process stays running.
+- GPU busy time is a poor sign of heat, because an idle GPU runs at a low clock: a browser at 37% busy drew 1 W where a language model drew about 20 W. Each 5-second slice of GPU energy is therefore split by GPU time inside that slice.
+- The `Energy Model` counters for the CPU stopped updating without a private entitlement in macOS 27, while `GPU Energy` still counts. CPU energy comes from `proc_pid_rusage` per process.
+- Processes of other users cannot be read, so their CPU energy is part of "Memory chips, screen and system".
+- An app is named as the cause of a fan period when it used at least half of the energy traced to apps from 3 minutes before the start to the end, because the fan follows heat with a delay. The base is traced energy, not all energy: during a language model reply most of the added power falls outside the GPU counter, and the model server reached 22% of all energy but 85% of the traced part.
+- oMLX does not record which app sent a request, so a fan period names oMLX and the model that was busiest in those hours.
+- Sensors named `tcal` are fixed calibration values; the chip temperature is the mean of the `tdie` sensors.
+- The screenshot mode samples but does not record, so it cannot overwrite a minute of the running app.
 
 ## Projects and Use
 

@@ -1,6 +1,6 @@
 # Menu bar and window
 
-The menu bar popover is the glance: a ring for each plan that is on (Claude plan weekly use, Antigravity weekly quota left), cards for things to act on, and Open AI Monitor. A card appears for a stopped LaunchAgent, a plan limit at 85% or more, or a security finding. A click on a card opens the window at the page and project that shows it. A plan limit card can be dismissed until that limit resets, and a dependency card until its findings change; a count of dismissed cards with Show brings them back. Stopped services, secrets and malicious packages cannot be dismissed. The Overview page shows the same cards and shares the dismissals, and a dismissed card no longer counts in the sidebar badge.
+The menu bar popover is the glance: a ring for each plan that is on (Claude plan weekly use, Antigravity weekly use), a row with API spend today, power, memory and free SSD space, cards for things to act on, and Open AI Monitor. A card appears for a stopped LaunchAgent, a plan limit at 85% or more, a security finding, a Mac slowed by heat, full memory, or less than 50 GB free on the SSD. A click on a card opens the window at the page and project that shows it. A plan limit card can be dismissed until that limit resets, and a dependency card until its findings change; a count of dismissed cards with Show brings them back. Stopped services, secrets and malicious packages cannot be dismissed. The Overview page shows the same cards and shares the dismissals, and a dismissed card no longer counts in the sidebar badge.
 
 The window holds the history and the detail. It is dark, with a sidebar, and shows a Dock icon while open. Each number lives on one page; Overview's figures link to theirs.
 
@@ -14,6 +14,12 @@ The plan ring, API spend this month, tokens in 7 days and failed tool calls in 2
 ## Live Apps
 
 A live topology map and card grid of every local dev app, LaunchAgent service, listening dev server and local model server (`oMLX`, `Ollama`, `LM Studio`), updated every 5 seconds while the window or popover is open via `aimon services`. Multi-port hosts (such as `dev.agents.host`) expand into individual services with loopback HTTP health latencies, dependency lines between apps, services and models, and one-click actions to open URLs, focus apps or jump to logs.
+
+## Hardware
+
+One sentence says whether the fan is on and which app caused it. Six tiles below show power, GPU, CPU, memory, SSD and battery; the selected tile sets the chart and the list of apps, for 1 hour, 24 hours or 7 days. The heat chart splits the Mac's power into GPU, apps on the CPU, and the rest, and shades the times the fan ran. A click on a fan period limits the app list to that period and the 3 minutes before it. A gap in a chart is time when aimon was not running or the Mac slept.
+
+`aimon hardware [HOURS]` or `aimon hardware FROM TO` (Unix seconds) prints the same history as JSON.
 
 ## Projects
 

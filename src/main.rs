@@ -1,7 +1,9 @@
 mod bundle;
 mod db;
+mod hardware;
 mod history;
 mod limits;
+mod local;
 mod logs;
 mod net;
 mod pace;
@@ -42,7 +44,7 @@ fn exit_quietly_on_closed_stdout() {
     }));
 }
 
-const USAGE: &str = "usage: aimon [today | by-project N | by-model N | month [N] | tokens [DAYS] | fails N | sessions DAY_TS | netdays N | commits PATH | logs | services | snapshot | bundle [--usage] [--full] | trace | net | scan | log ...]\n       aimon usage | pace | projects | security | use <target> | config <claude_limits|agy_limits|ollama> <on|off> | config workspace <folder> | config scanner <executable|off> [hour]";
+const USAGE: &str = "usage: aimon [today | by-project N | by-model N | month [N] | tokens [DAYS] | local [DAYS] | hardware [HOURS | FROM TO] | fails N | sessions DAY_TS | netdays N | commits PATH | logs | services | snapshot | bundle [--usage] [--full] | trace | net | scan | log ...]\n       aimon usage | pace | projects | security | use <target> | config <claude_limits|agy_limits|ollama> <on|off> | config workspace <folder> | config scanner <executable|off> [hour]";
 
 fn main() {
     exit_quietly_on_closed_stdout();
@@ -55,6 +57,14 @@ fn main() {
     }
     if a.get(1).map(String::as_str) == Some("projects") {
         projects_report();
+        return;
+    }
+    if a.get(1).map(String::as_str) == Some("local") {
+        local::report(a.get(2).and_then(|s| s.parse().ok()).unwrap_or(7));
+        return;
+    }
+    if a.get(1).map(String::as_str) == Some("hardware") {
+        hardware::command(&mut open_db(), &a);
         return;
     }
     if a.get(1).map(String::as_str) == Some("services") {

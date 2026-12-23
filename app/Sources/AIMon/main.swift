@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         updateBar()
         store.start()
         store.startScanner()
+        store.startHardware(recording: true)
         startTimeTracking()
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.store.maybeRunScanner() }
@@ -59,81 +60,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         guard let b = item.button else { return }
         guard let s = store.snap else { b.title = "AI Monitor"; return }
         let stoppedKey = stopped.joined(separator: ",") + "|" + urgentSecurity.joined(separator: ",")
-        if !s.claudePlanOn {
-            let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-            let agy = s.antigravity
-            let agyToday = agy?.today_tokens ?? 0
-            if let al = s.agy_limits, al.source == "live" || al.source == "stale",
-               let sesRem = al.session?.remaining_pct ?? al.weekly?.remaining_pct {
-                let wkRem = al.weekly?.remaining_pct ?? sesRem
-                let useWeek = wkRem <= 15 && wkRem < sesRem
-                let rem = useWeek ? wkRem : sesRem
-                let key = "agy:\(Int(rem.rounded())):\(useWeek):\(stoppedKey)"
-                if key != lastBarKey {
-                    lastBarKey = key
-                    let renderer = ImageRenderer(content: RingIcon(fraction: rem / 100))
-                    renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
-                    if let img = renderer.nsImage { img.isTemplate = true; b.image = img; b.imagePosition = .imageLeft }
-                    let color: NSColor = rem <= 15 ? .systemRed : rem <= 40 ? .systemOrange : .labelColor
-                    let out = NSMutableAttributedString(string: " " + (useWeek ? "wk " : "") + "\(Int(rem.rounded()))%", attributes: [.font: font, .foregroundColor: color])
-                    markStopped(out, font)
-                    b.attributedTitle = out
-                }
-                let agyTok = agyToday > 0 ? "\nAntigravity today: \(Fmt.tokens(agyToday))" : ""
-                b.toolTip = "Antigravity (Gemini): \(Int(sesRem.rounded()))% of 5-hour limit left, \(Int(wkRem.rounded()))% of weekly limit left." + agyTok + "\nAPI spend today: \(Fmt.money(s.api.today))" + stoppedNote
-                return
-            }
-            let label: String = if agyToday > 0 {
-                "agy " + Fmt.tokens(agyToday)
-            } else if s.api.today >= 0.005 {
-                Fmt.money(s.api.today)
-            } else {
-                "AI Monitor"
-            }
-            let key = "txt:\(label):\(stoppedKey)"
-            if key != lastBarKey {
-                lastBarKey = key
-                b.image = nil
-                let t = NSMutableAttributedString(string: label, attributes: [.font: font])
-                markStopped(t, font)
-                b.attributedTitle = t
-            }
-            let agyNote = agyToday > 0
-                ? "Antigravity today: \(Fmt.tokens(agyToday)) (\(Int(((agy?.cache_hit ?? 0) * 100).rounded()))% cache)\n"
-                : ""
-            b.toolTip = agyNote + "API spend today: \(Fmt.money(s.api.today))" + stoppedNote
-            return
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        let agy = s.antigravity
+        let agyToday = agy?.today_tokens ?? 0
+        var gauges: [BarGauge] = []
+        var tips: [String] = []
+        func add(_ mark: String, _ name: String, _ session: Double?, _ weekly: Double?) {
+            guard let tightest = [session, weekly].compactMap(\.self).max() else { return }
+            let useWeek = (weekly ?? 0) >= 85 && (weekly ?? 0) > (session ?? 0)
+            gauges.append(BarGauge(mark: mark, used: useWeek ? weekly ?? tightest : session ?? tightest))
+            let parts = [session.map { "\(Int($0.rounded()))% of 5-hour limit" }, weekly.map { "\(Int($0.rounded()))% of week" }]
+            tips.append("\(name) used: " + parts.compactMap(\.self).joined(separator: ", "))
         }
-        let ses = s.limits.session?.pct ?? 0, wk = s.limits.weekly?.pct ?? 0
-        let useWeek = wk >= 85 && wk > ses
-        let pct = useWeek ? wk : ses
-        var agyBar: (text: String, low: Double)?
-        var agyTip = ""
-        if let al = s.agy_limits, al.source == "live" || al.source == "stale",
-           let sesRem = al.session?.remaining_pct ?? al.weekly?.remaining_pct {
-            let wkRem = al.weekly?.remaining_pct ?? sesRem
-            let low = wkRem <= 15 && wkRem < sesRem
-            let rem = low ? wkRem : sesRem
-            agyBar = ("agy " + (low ? "wk " : "") + "\(Int(rem.rounded()))% left", rem)
-            agyTip = "\nAntigravity: \(Int(sesRem.rounded()))% of the 5-hour limit left, \(Int(wkRem.rounded()))% of the week left."
+        if s.claudePlanOn { add("C", "Claude plan", s.limits.session?.pct, s.limits.weekly?.pct) }
+        if let al = s.agy_limits, al.source == "live" || al.source == "stale" {
+            add("A", "Antigravity", al.session?.pct, al.weekly?.pct)
         }
-        let key = "claude:\(Int(pct.rounded())):\(useWeek):\(agyBar?.text ?? ""):\(stoppedKey)"
+        if agyToday > 0 { tips.append("Antigravity today: \(Fmt.tokens(agyToday)) tokens") }
+        tips.append("API spend today: \(Fmt.money(s.api.today))")
+        let label: String = if !gauges.isEmpty {
+            ""
+        } else if agyToday > 0 {
+            "agy " + Fmt.tokens(agyToday)
+        } else if s.api.today >= 0.005 {
+            Fmt.money(s.api.today)
+        } else {
+            "AI Monitor"
+        }
+        let key = gauges.map { "\($0.mark)\(Int($0.used.rounded()))" }.joined(separator: ",") + ":\(label):\(stoppedKey)"
         if key != lastBarKey {
             lastBarKey = key
-            let renderer = ImageRenderer(content: RingIcon(fraction: pct / 100))
-            renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
-            if let img = renderer.nsImage { img.isTemplate = true; b.image = img; b.imagePosition = .imageLeft }
-            let color: NSColor = pct >= 85 ? .systemRed : pct >= 60 ? .systemOrange : .labelColor
-            let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-            let out = NSMutableAttributedString(string: " " + (useWeek ? "wk " : "") + "\(Int(pct.rounded()))%", attributes: [.font: font, .foregroundColor: color])
-            if let agyBar {
-                let agyColor: NSColor = agyBar.low <= 15 ? .systemRed : agyBar.low <= 40 ? .systemOrange : .labelColor
-                out.append(NSAttributedString(string: "  " + agyBar.text, attributes: [.font: font, .foregroundColor: agyColor]))
-            }
-            markStopped(out, font)
-            b.attributedTitle = out
+            b.image = gauges.isEmpty ? nil : BarGauge.image(gauges)
+            b.imagePosition = .imageLeft
+            let title = NSMutableAttributedString(string: label, attributes: [.font: font])
+            markStopped(title, font)
+            b.attributedTitle = title
         }
-        b.toolTip = "Claude Pro: \(Int(ses.rounded()))% of the 5-hour session used, \(Int(wk.rounded()))% of the week used." + agyTip + "\nAPI spend today: \(Fmt.money(s.api.today))" + stoppedNote
+        b.toolTip = tips.joined(separator: "\n") + stoppedNote
+        b.setAccessibilityLabel(b.toolTip)
     }
 
     private var stopped: [String] { store.projects?.projects.flatMap { $0.down } ?? [] }
@@ -212,13 +176,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 }
 
-struct RingIcon: View {
-    let fraction: Double
-    var body: some View {
-        ZStack {
-            Circle().stroke(Color.black.opacity(0.3), lineWidth: 2.2)
-            Circle().trim(from: 0, to: max(0.04, min(fraction, 1))).stroke(Color.black, style: StrokeStyle(lineWidth: 2.2, lineCap: .round)).rotationEffect(.degrees(-90))
-        }.frame(width: 13, height: 13).padding(0.5)
+struct BarGauge {
+    let mark: String
+    let used: Double
+
+    static func image(_ gauges: [BarGauge]) -> NSImage {
+        let side: CGFloat = 18, gap: CGFloat = 5
+        let width = CGFloat(gauges.count) * (side + gap) - gap
+        return NSImage(size: NSSize(width: width, height: side), flipped: false) { _ in
+            for (i, gauge) in gauges.enumerated() {
+                gauge.draw(in: NSRect(x: CGFloat(i) * (side + gap), y: 0, width: side, height: side))
+            }
+            return true
+        }
+    }
+
+    private func draw(in rect: NSRect) {
+        let color: NSColor = used >= 85 ? .systemRed : used >= 60 ? .systemOrange : .labelColor
+        let ring = rect.insetBy(dx: 1.5, dy: 1.5)
+        let track = NSBezierPath(ovalIn: ring)
+        track.lineWidth = 2
+        NSColor.labelColor.withAlphaComponent(0.25).setStroke()
+        track.stroke()
+        if used > 0 {
+            let arc = NSBezierPath()
+            arc.appendArc(withCenter: NSPoint(x: ring.midX, y: ring.midY), radius: ring.width / 2,
+                          startAngle: 90, endAngle: 90 - 360 * min(max(used, 3), 100) / 100, clockwise: true)
+            arc.lineWidth = 2
+            arc.lineCapStyle = .round
+            color.setStroke()
+            arc.stroke()
+        }
+        let letter = NSAttributedString(string: mark, attributes: [
+            .font: NSFont.systemFont(ofSize: 9, weight: .bold), .foregroundColor: NSColor.labelColor
+        ])
+        let size = letter.size()
+        letter.draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2))
     }
 }
 
@@ -237,6 +230,7 @@ MainActor.assumeIsolated {
         let store = Store()
         store.isUIVisible = true
         store.start()
+        store.startHardware(recording: false)
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
             let name = ProcessInfo.processInfo.environment["AIMON_OPEN"]
             if let name, let open = store.projects?.projects.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {

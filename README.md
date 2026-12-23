@@ -11,6 +11,7 @@ A Mac app that shows what coding agents and the services they build are doing ac
 
 - **Projects**: one card per git repository with commit days, its LaunchAgents and ports, push state and security
   findings.
+- **Hardware**: power, fan, GPU, CPU, memory, SSD and battery over time, and the apps behind them.
 - **Network**: outbound connections per process and host.
 - **Activity**: Claude Code and Antigravity sessions, tool calls and failures.
 - **Spend**: tokens and estimated cost per project and model.

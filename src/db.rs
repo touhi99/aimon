@@ -35,7 +35,7 @@ pub(crate) fn open_db() -> Connection {
     let ver: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap_or(0);
-    if ver >= 5 {
+    if ver >= 6 {
         return c;
     }
     if ver < 2 {
@@ -78,6 +78,12 @@ pub(crate) fn open_db() -> Connection {
         CREATE TABLE IF NOT EXISTS spent(day TEXT, key TEXT, secs INTEGER, PRIMARY KEY(day, key));
         CREATE INDEX IF NOT EXISTS spent_key ON spent(key, day);
         CREATE TABLE IF NOT EXISTS pacefile(path TEXT PRIMARY KEY, len INTEGER, runs TEXT);
+        CREATE TABLE IF NOT EXISTS hw(
+            ts INTEGER PRIMARY KEY, secs REAL, system_w REAL, gpu_w REAL, apps_w REAL, chip_c REAL, drive_c REAL,
+            fan_rpm REAL, cpu_pct REAL, gpu_pct REAL, mem_used REAL, mem_compressed REAL, swap_used REAL,
+            read_rate REAL, write_rate REAL, battery_pct REAL);
+        CREATE TABLE IF NOT EXISTS hwapp(
+            ts INTEGER, app TEXT, gpu_j REAL, cpu_j REAL, mem REAL, written REAL, PRIMARY KEY(ts, app)) WITHOUT ROWID;
     ").expect("write to database");
     c.execute("ALTER TABLE tools ADD COLUMN arg TEXT", []).ok();
     c.execute(
@@ -87,7 +93,7 @@ pub(crate) fn open_db() -> Connection {
     )
     .expect("write to database");
     c.execute("ALTER TABLE tools ADD COLUMN msg TEXT", []).ok();
-    c.execute_batch("PRAGMA user_version=5;")
+    c.execute_batch("PRAGMA user_version=6;")
         .expect("write to database");
     c
 }

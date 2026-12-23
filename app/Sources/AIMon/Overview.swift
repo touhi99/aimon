@@ -11,17 +11,14 @@ struct PlanRing: View {
     var body: some View {
         let l = store.snap?.limits
         let claude = provider == .claude
-        let week = claude ? l?.weekly?.pct : nil
         let al = store.snap?.agy_limits
         let agyActive = al?.source == "live" || al?.source == "stale"
-        let agyWeekRem = (!claude && agyActive) ? (al?.weekly?.remaining_pct ?? al?.session?.remaining_pct) : nil
+        let week = claude ? l?.weekly?.pct : agyActive ? (al?.weekly?.pct ?? al?.session?.pct) : nil
         let agy = claude ? nil : store.snap?.antigravity
         let agyToday = agy?.today_tokens ?? 0
         let agyWeek = agy?.week_tokens ?? 0
         let ringValue: Double = if let week {
             week / 100
-        } else if let agyWeekRem {
-            agyWeekRem / 100
         } else if agyToday > 0 {
             max(0.08, agy?.cache_hit ?? 0)
         } else if agyWeek > 0 {
@@ -33,17 +30,11 @@ struct PlanRing: View {
             [Color.hOrange, Color.hRose]
         } else if week != nil {
             [emerald, Color.hAmber]
-        } else if let agyWeekRem, agyWeekRem <= 15 {
-            [Color.hOrange, Color.hRose]
-        } else if let agyWeekRem, agyWeekRem <= 40 {
-            [Color.hAmber, Color.hOrange]
         } else {
             [emerald, Color.hSky]
         }
         let primary: String = if let week {
             "\(Int(week.rounded()))%"
-        } else if let agyWeekRem {
-            "\(Int(agyWeekRem.rounded()))%"
         } else if agyToday > 0 {
             Fmt.tokens(agyToday)
         } else if agyWeek > 0 {
@@ -53,8 +44,8 @@ struct PlanRing: View {
         }
         let caption: String = if claude {
             size < 100 ? "wk used" : "Claude week used"
-        } else if agyWeekRem != nil {
-            size < 100 ? "wk left" : "agy week left"
+        } else if week != nil {
+            size < 100 ? "wk used" : "agy week used"
         } else if agyToday > 0 {
             "agy today"
         } else {
