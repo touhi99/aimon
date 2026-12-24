@@ -8,7 +8,7 @@ address:
 
     ANTHROPIC_BASE_URL=http://127.0.0.1:8787/p/my-app/anthropic     (the SDK adds /v1/messages)
     OPENAI_BASE_URL=http://127.0.0.1:8787/p/my-app/openai/v1
-    Ollama:  http://127.0.0.1:8787/p/my-app/ollama      LM Studio: http://127.0.0.1:8787/p/my-app/lmstudio/v1
+    LM Studio: http://127.0.0.1:8787/p/my-app/lmstudio/v1
 
 Requests are forwarded unchanged, API keys included, and answers are streamed back as they arrive. The token counts
 in each answer become one line in AI Monitor's inbox (proxy.jsonl). Keys, headers and bodies are not stored or logged.
@@ -32,10 +32,9 @@ from typing import Any
 UPSTREAMS = {
     "anthropic": "https://api.anthropic.com",
     "openai": "https://api.openai.com",
-    "ollama": "http://127.0.0.1:11434",
     "lmstudio": "http://127.0.0.1:1234",
 }
-LOCAL = {"ollama", "lmstudio"}
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 INBOX = Path.home() / "Library/Application Support/aimon/inbox"
 HOP = {
     "connection",
@@ -175,7 +174,7 @@ def record_usage(project: str, provider: str, usage: tuple[str | None, int, int,
             "cache_read": cr,
             "cache_write": cw,
         }
-        if provider in LOCAL:
+        if urllib.parse.urlsplit(UPSTREAMS[provider]).hostname in LOOPBACK:
             line["local"] = True
         with lock:
             INBOX.mkdir(parents=True, exist_ok=True)

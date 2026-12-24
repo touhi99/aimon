@@ -2,7 +2,9 @@ use crate::db::{data_dir, home};
 use chrono::Local;
 use serde_json::Value;
 use std::fs::{self};
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
+use std::process::{Command, Stdio};
 
 pub(crate) fn option_on(key: &str) -> bool {
     fs::read_to_string(data_dir().join("config.json"))
@@ -19,7 +21,7 @@ fn option_explicitly_off(key: &str) -> bool {
 }
 
 pub(crate) const CONFIG_USAGE: &str =
-    "usage: aimon config <claude_limits|agy_limits|ollama> <on|off>\n       aimon config workspace <folder>\n       aimon config scanner <executable|off> [hour]";
+    "usage: aimon config <claude_limits|agy_limits> <on|off>\n       aimon config workspace <folder>\n       aimon config scanner <executable|off> [hour]";
 
 pub(crate) fn config_cmd(a: &[String]) {
     let (Some(k), Some(v)) = (a.get(2), a.get(3)) else {
@@ -87,7 +89,7 @@ pub(crate) fn config_cmd(a: &[String]) {
         println!("scanner is {} (daily at {hour:02}:00)", exe.display());
         return;
     }
-    if !["claude_limits", "agy_limits", "ollama"].contains(&k.as_str())
+    if !["claude_limits", "agy_limits"].contains(&k.as_str())
         || !["on", "off"].contains(&v.as_str())
     {
         eprintln!("{CONFIG_USAGE}");
@@ -96,7 +98,6 @@ pub(crate) fn config_cmd(a: &[String]) {
     cfg[k.as_str()] = serde_json::json!(v == "on");
     fs::write(&path, cfg.to_string()).ok();
     fs::remove_file(data_dir().join(match k.as_str() {
-        "ollama" => "ollama.json",
         "agy_limits" => "agy_limits.json",
         _ => "limits.json",
     }))
@@ -104,6 +105,18 @@ pub(crate) fn config_cmd(a: &[String]) {
     fs::remove_file(data_dir().join("agy_limits_backoff")).ok();
     fs::remove_file(data_dir().join("no_keychain")).ok();
     println!("{k} is {v}");
+}
+
+fn usage_request(token: &str) -> (Command, String) {
+    let mut curl = Command::new("curl");
+    curl.args(["-s", "-m", "8", "-K", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let config = format!(
+        "url = \"https://api.anthropic.com/api/oauth/usage\"\nheader = \"Authorization: Bearer {token}\"\nheader = \"anthropic-beta: oauth-2025-04-20\"\n"
+    );
+    (curl, config)
 }
 
 pub(crate) fn fetch_limits() -> Value {
@@ -152,19 +165,10 @@ pub(crate) fn fetch_limits() -> Value {
         }
         let cred: Value = serde_json::from_slice(&o.stdout).ok()?;
         let tok = cred["claudeAiOauth"]["accessToken"].as_str()?.to_string();
-        let o = std::process::Command::new("curl")
-            .args([
-                "-s",
-                "-m",
-                "8",
-                "https://api.anthropic.com/api/oauth/usage",
-                "-H",
-                &format!("Authorization: Bearer {tok}"),
-                "-H",
-                "anthropic-beta: oauth-2025-04-20",
-            ])
-            .output()
-            .ok()?;
+        let (mut curl, config) = usage_request(&tok);
+        let mut child = curl.spawn().ok()?;
+        child.stdin.take()?.write_all(config.as_bytes()).ok()?;
+        let o = child.wait_with_output().ok()?;
         let u: Value = serde_json::from_slice(&o.stdout).ok()?;
         u.get("five_hour")?;
         Some(u)
@@ -213,105 +217,6 @@ pub(crate) fn drop_reset_windows(mut v: Value, now: i64) -> Value {
         }
     }
     v
-}
-
-pub(crate) fn ed25519_seed(pem: &str) -> Option<[u8; 32]> {
-    fn string(b: &[u8]) -> Option<(&[u8], &[u8])> {
-        let n = u32::from_be_bytes(b.get(..4)?.try_into().ok()?) as usize;
-        Some((b.get(4..4 + n)?, b.get(4 + n..)?))
-    }
-    use base64::{engine::general_purpose::STANDARD as B64, Engine};
-    let body: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
-    let raw = B64.decode(body.trim()).ok()?;
-    let rest = raw.strip_prefix(b"openssh-key-v1\0")?;
-    let (cipher, rest) = string(rest)?;
-    if cipher != b"none" {
-        return None;
-    }
-    let (_kdf, rest) = string(rest)?;
-    let (_kdfopts, rest) = string(rest)?;
-    let rest = rest.get(4..)?;
-    let (_pubkey, rest) = string(rest)?;
-    let (private, _) = string(rest)?;
-    let p = private.get(8..)?;
-    let (kind, p) = string(p)?;
-    if kind != b"ssh-ed25519" {
-        return None;
-    }
-    let (_pub, p) = string(p)?;
-    let (sk, _) = string(p)?;
-    sk.get(..32)?.try_into().ok()
-}
-
-pub(crate) fn fetch_ollama() -> Value {
-    use base64::{engine::general_purpose::STANDARD as B64, Engine};
-    use ed25519_dalek::{Signer, SigningKey};
-    use serde_json::json;
-    if !option_on("ollama") {
-        return json!({"source": "off"});
-    }
-    let cache = data_dir().join("ollama.json");
-    let now = Local::now().timestamp();
-    if let Some(v) = fs::read_to_string(&cache)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-    {
-        if v["fetched"].as_i64().is_some_and(|f| now - f < 90) && v["source"] == "live" {
-            return v;
-        }
-    }
-    let dir = home().join(".ollama");
-    let (Ok(sk), Ok(pk)) = (
-        fs::read_to_string(dir.join("id_ed25519")),
-        fs::read_to_string(dir.join("id_ed25519.pub")),
-    ) else {
-        return json!({"source": "nokey"});
-    };
-    let res = (|| -> Option<Value> {
-        let seed = ed25519_seed(&sk)?;
-        let signing = SigningKey::from_bytes(&seed);
-        let uri = format!("/api/usage?range=30d&ts={now}");
-        let sig = signing.sign(format!("GET,{uri}").as_bytes());
-        let auth = format!(
-            "{}:{}",
-            pk.split_whitespace().nth(1)?,
-            B64.encode(sig.to_bytes())
-        );
-        let o = std::process::Command::new("curl")
-            .args([
-                "-s",
-                "-m",
-                "8",
-                &format!("https://ollama.com{uri}"),
-                "-H",
-                &format!("Authorization: {auth}"),
-            ])
-            .output()
-            .ok()?;
-        let d: Value = serde_json::from_slice(&o.stdout).ok()?;
-        d.get("totals")?;
-        Some(d)
-    })();
-    let Some(d) = res else {
-        return json!({"source": "error", "fetched": now});
-    };
-    let daily: Vec<f64> = d["buckets"].as_array().map_or_default(|a| {
-        a.iter()
-            .map(|b| b["usage_usd"].as_f64().unwrap_or(0.0))
-            .collect()
-    });
-    let first = d["buckets"]
-        .as_array()
-        .and_then(|a| a.first())
-        .and_then(|b| b["from"].as_str())
-        .unwrap_or("")
-        .to_string();
-    let n = daily.len();
-    let out = json!({"source": "live", "fetched": now, "first": first, "daily": daily,
-        "today": daily.last().copied().unwrap_or(0.0), "week": daily.iter().skip(n.saturating_sub(7)).sum::<f64>(),
-        "month": d["totals"]["usage_usd"].as_f64().unwrap_or(0.0), "requests": d["totals"]["request_count"].as_i64().unwrap_or(0)});
-    fs::write(&cache, out.to_string()).ok();
-    out
 }
 
 fn find_agy() -> Option<std::path::PathBuf> {
@@ -476,6 +381,15 @@ pub(crate) fn fetch_agy_limits() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn token_stays_out_of_the_command_line() {
+        let (curl, config) = usage_request("secret-token");
+        assert!(curl
+            .get_args()
+            .all(|a| !a.to_string_lossy().contains("secret-token")));
+        assert!(config.contains("Authorization: Bearer secret-token"));
+    }
 
     #[test]
     fn parses_agy_usage_groups() {

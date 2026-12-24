@@ -6,7 +6,6 @@ Start it with `python3 proxy/aimon_proxy.py` and point the application's base UR
 ```
 ANTHROPIC_BASE_URL=http://127.0.0.1:8787/p/my-app/anthropic
 OPENAI_BASE_URL=http://127.0.0.1:8787/p/my-app/openai/v1
-Ollama:     http://127.0.0.1:8787/p/my-app/ollama
 LM Studio:  http://127.0.0.1:8787/p/my-app/lmstudio/v1
 ```
 

@@ -35,29 +35,17 @@ struct Snapshot: Codable {
         var by_app: [App]
     }
     struct Claude: Codable { var today_tokens: Int; var week_tokens: Int; var output: Int; var cache_read: Int; var cache_hit: Double }
-    struct Ollama: Codable { var today_tokens: Int; var week_tokens: Int }
-    struct Hour: Codable { var claude: Int; var ollama: Int; var other: Int }
+    struct Hour: Codable { var claude: Int; var other: Int }
     struct Named: Codable, Identifiable { var name: String; var tokens: Int; var cost: Double?; var kind: String?; var daily: [Int]?; var id: String { name + (kind ?? "") } }
     var generated: Int
     var limits: Limits
     var agy_limits: AgyLimits?
-    struct OllamaLimits: Codable {
-        var source: String
-        var first: String?
-        var daily: [Double]?
-        var today: Double?
-        var week: Double?
-        var month: Double?
-        var requests: Int?
-    }
-    var ollama_limits: OllamaLimits
     var claudePlanOn: Bool { limits.source != "off" && limits.source != "none" }
     var agyPlanOn: Bool { agy_limits?.source == "live" || agy_limits?.source == "stale" || (antigravity?.week_tokens ?? 0) > 0 }
     var api: API
     var claude: Claude
     var antigravity: Claude?
     var cache_hit: Double?
-    var ollama: Ollama
     var hourly: [Hour]
     var daily_tokens: [Int]
     var projects: [Named]

@@ -13,7 +13,7 @@ Append one JSON object per model call to any `*.jsonl` file in `~/Library/Applic
 | `in`, `out` | yes | Input and output tokens. `in` counts uncached input only. |
 | `cache_read`, `cache_write` | no | Cached input tokens read and written. |
 | `cost` | no | Cost in USD, if already known. Overrides the price list. |
-| `local` | no | `true` for models running locally (Ollama, LM Studio). Counted as tokens, not as spend. |
+| `local` | no | `true` for models running locally (oMLX, LM Studio). Counted as tokens, not as spend. |
 | `ts` | no | Unix seconds or an ISO date. Defaults to the file's modification time. |
 
 Models listed in `prices.json` are priced automatically. For other models, pass `cost`; otherwise only tokens are shown.

@@ -101,7 +101,7 @@ struct AppsPage: View {
                 tint: s.down > 0 ? .hRose : s.degraded > 0 ? .hOrange : emerald,
                 note: s.down > 0 ? "\(s.down) stopped" : s.degraded > 0 ? "\(s.degraded) degraded" : "all healthy"
             )
-            kpiCard("Local models", "\(s.infra_up)", icon: "cpu", tint: .hViolet, note: "oMLX · Ollama · LM Studio")
+            kpiCard("Local models", "\(s.infra_up)", icon: "cpu", tint: .hViolet, note: "oMLX · LM Studio")
             kpiCard("Standby", "\(s.idle)", icon: "moon.zzz.fill", tint: .hMut, note: "on-demand & idle")
         }
     }

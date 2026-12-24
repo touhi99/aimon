@@ -27,7 +27,7 @@ Run commands from any folder. Commands that scan first print `scanned N files, M
 | Secret and advisory scan results | `aimon security` |
 | What heats the Mac, fan periods, GPU, CPU, memory, SSD history | `aimon hardware [HOURS]` or `aimon hardware FROM TO` (Unix seconds) |
 | Record a use of a project | `aimon use <folder\|thread> [--via web\|cli]` |
-| Enable plan limits or Ollama spend | `aimon config <claude_limits\|agy_limits\|ollama> <on\|off>` |
+| Enable plan limits | `aimon config <claude_limits\|agy_limits> <on\|off>` |
 | Set the projects folder when Backtrail is not installed | `aimon config workspace <folder>` |
 
 `aimon usage` is project usage (days used), not spend. `aimon pace` reads run length from `~/.claude/projects` (prompt to last agent reply, p50 and p90 seconds). Spend is `today`, `by-project`, `by-model`, `month`.

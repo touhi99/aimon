@@ -28,6 +28,23 @@ pub(crate) fn host_label(ip: &str) -> Option<&'static str> {
     }
 }
 
+const WATCHED_HOSTS: [&str; 14] = [
+    "api.anthropic.com",
+    "claude.ai",
+    "platform.claude.com",
+    "mcp-proxy.anthropic.com",
+    "downloads.claude.ai",
+    "http-intake.logs.us5.datadoghq.com",
+    "antigravity.google",
+    "generativelanguage.googleapis.com",
+    "cloudcode-pa.googleapis.com",
+    "registry.npmjs.org",
+    "github.com",
+    "api.github.com",
+    "gateway.discord.gg",
+    "discord.com",
+];
+
 pub(crate) fn is_known(host: &str) -> bool {
     [
         "anthropic.com",
@@ -36,7 +53,6 @@ pub(crate) fn is_known(host: &str) -> bool {
         "npmjs.org",
         "discord.gg",
         "discord.com",
-        "ollama.com",
         "apple.com",
         "icloud.com",
         "apple-dns.net",
@@ -71,12 +87,7 @@ pub(crate) fn is_private(ip: &str) -> bool {
 }
 
 pub(crate) fn pid_label(c: &Connection, pid: &str, base: &str) -> String {
-    if !(base == "claude"
-        || base == "agy"
-        || base == "node"
-        || base == "ollama"
-        || base.starts_with("python"))
-    {
+    if !(base == "claude" || base == "agy" || base == "node" || base.starts_with("python")) {
         return base.to_string();
     }
     if let Ok(l) = c.query_row(
@@ -114,7 +125,6 @@ pub(crate) fn is_ai_proc(n: &str) -> bool {
         "agy",
         "antigravity",
         "language_server",
-        "ollama",
         "python",
         "node",
         "aimon",
@@ -247,23 +257,12 @@ pub(crate) fn net_value(c: &Connection) -> Value {
             }
         }
     }
-    for h in [
-        "api.anthropic.com",
-        "claude.ai",
-        "platform.claude.com",
-        "mcp-proxy.anthropic.com",
-        "downloads.claude.ai",
-        "http-intake.logs.us5.datadoghq.com",
-        "ollama.com",
-        "antigravity.google",
-        "generativelanguage.googleapis.com",
-        "cloudcode-pa.googleapis.com",
-        "registry.npmjs.org",
-        "github.com",
-        "api.github.com",
-        "gateway.discord.gg",
-        "discord.com",
-    ] {
+    c.execute(
+        "DELETE FROM fwd WHERE host NOT IN (SELECT value FROM json_each(?))",
+        [serde_json::json!(WATCHED_HOSTS).to_string()],
+    )
+    .ok();
+    for h in WATCHED_HOSTS {
         let fresh = c
             .query_row("SELECT ts FROM fwd WHERE host=?", [h], |r| {
                 r.get::<_, i64>(0)
