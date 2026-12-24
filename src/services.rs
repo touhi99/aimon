@@ -157,7 +157,6 @@ fn load_agents(
 fn title_case(id: &str) -> String {
     match id {
         "omlx" => "oMLX".into(),
-        "ollama" => "Ollama".into(),
         "lmstudio" => "LM Studio".into(),
         "aimon" => "AI Monitor".into(),
         _ => id
@@ -256,7 +255,6 @@ fn infer_dependencies(nodes: &mut [Value], cfg_deps: &HashMap<String, Vec<String
     let mut by_project: HashMap<String, Vec<String>> = HashMap::new();
     let mut by_label: HashMap<String, Vec<String>> = HashMap::new();
     let mut all_ids: HashSet<String> = HashSet::new();
-    let mut infra_ids: HashSet<String> = HashSet::new();
 
     for n in nodes.iter() {
         let Some(id) = n["id"].as_str() else {
@@ -264,9 +262,6 @@ fn infer_dependencies(nodes: &mut [Value], cfg_deps: &HashMap<String, Vec<String
         };
         all_ids.insert(id.to_string());
         let group = n["group"].as_str().unwrap_or("");
-        if group == "infra" {
-            infra_ids.insert(id.to_string());
-        }
         if matches!(group, "service" | "tool") {
             if let Some(proj) = n["project"].as_str() {
                 by_project
@@ -327,9 +322,6 @@ fn infer_dependencies(nodes: &mut [Value], cfg_deps: &HashMap<String, Vec<String
                     }
                 }
             }
-            if id == "backtrail" && infra_ids.contains("ollama") {
-                deps.push("ollama".into());
-            }
         }
 
         deps.retain(|d| d != &id && all_ids.contains(d));
@@ -372,9 +364,8 @@ pub(crate) fn report_value(probe: &SysProbe) -> Value {
     let mut nodes: Vec<Value> = Vec::new();
     let mut claimed_ports: HashSet<u16> = HashSet::new();
 
-    let infra_specs: [(&str, &str, u16, &str); 3] = [
+    let infra_specs: [(&str, &str, u16, &str); 2] = [
         ("omlx", "oMLX", 8010, "/v1/models"),
-        ("ollama", "Ollama", 11434, "/api/tags"),
         ("lmstudio", "LM Studio", 1234, "/v1/models"),
     ];
     let infra_probes = par_map(&infra_specs, |(_, _, port, path)| http_get(*port, path));

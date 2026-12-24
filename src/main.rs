@@ -44,7 +44,7 @@ fn exit_quietly_on_closed_stdout() {
     }));
 }
 
-const USAGE: &str = "usage: aimon [today | by-project N | by-model N | month [N] | tokens [DAYS] | local [DAYS] | hardware [HOURS | FROM TO] | fails N | sessions DAY_TS | netdays N | commits PATH | logs | services | snapshot | bundle [--usage] [--full] | trace | net | scan | log ...]\n       aimon usage | pace | projects | security | use <target> | config <claude_limits|agy_limits|ollama> <on|off> | config workspace <folder> | config scanner <executable|off> [hour]";
+const USAGE: &str = "usage: aimon [today | by-project N | by-model N | month [N] | tokens [DAYS] | local [DAYS] | hardware [HOURS | FROM TO] | fails N | sessions DAY_TS | netdays N | commits PATH | logs | services | snapshot | bundle [--usage] [--full] | trace | net | scan | log ...]\n       aimon usage | pace | projects | security | use <target> | config <claude_limits|agy_limits> <on|off> | config workspace <folder> | config scanner <executable|off> [hour]";
 
 fn main() {
     exit_quietly_on_closed_stdout();

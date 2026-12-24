@@ -16,7 +16,7 @@ Reasons behind rules in the code that names alone do not carry.
 - A line without a trailing newline is still being written and is read again on the next scan.
 - Streaming repeats a message id; the row with the most output tokens is kept.
 - A call that reports its own cost uses it instead of the price list.
-- Hourly token columns are Claude plan, Ollama plan, and API plus local.
+- Hourly token columns are Claude plan, and everything else.
 - Without a Claude plan login, Claude Code is billed per token, so its usage counts as spend.
 - A tool error arrives later as a `tool_result` with `is_error=true`, matched to the call by `tool_use` id.
 - An error of just "Exit code N" gets the first line of output after it appended.
@@ -35,13 +35,12 @@ Reasons behind rules in the code that names alone do not carry.
 - A folder rule in `aliases.json` (a key starting with `/` or `~/`) covers everything under that folder; otherwise the last folder name is used.
 - In repository mode the name is the nearest folder above the working directory with a `.git`. A folder outside any repository that holds repositories is a workspace, named `<folder> (workspace)`.
 
-## Plan limits and Ollama
+## Plan limits
 
 - The usage endpoint rate-limits with 429. Live limits are cached for 5 minutes, and after a failed request the next attempt waits 5 minutes, so refreshes do not keep the limit active.
 - On failure the last live copy is shown, then the copy Claude Code keeps in `~/.claude.json`, both marked stale.
 - A window whose `resets_at` has passed describes a finished period, so it is removed.
 - The Keychain is asked at most once a day, so a missing item (API-key users) or a refused prompt is not asked again on every refresh.
-- Ollama spend is signed with the ed25519 key that `ollama signin` writes. Only an unencrypted OpenSSH key is read. Any failure of the undocumented endpoint shows as "error". Session and weekly percentages are only available behind the browser login.
 
 ## Network
 

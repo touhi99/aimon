@@ -307,7 +307,7 @@ pub(crate) fn scan(c: &mut Connection) -> (usize, usize) {
             let kind = if model.starts_with("claude-") {
                 "claude_sub"
             } else {
-                "ollama_sub"
+                "other_sub"
             };
             tx.execute("INSERT INTO calls VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NULL)
                 ON CONFLICT(id) DO UPDATE SET project=excluded.project,inp=excluded.inp,out=excluded.out,cread=excluded.cread,cw5=excluded.cw5,cw1=excluded.cw1

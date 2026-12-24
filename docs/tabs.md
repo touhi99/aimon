@@ -17,7 +17,7 @@ A ring for each plan that is on, API spend this month, tokens in 7 days and fail
 
 ![The Live Apps page](apps-dark.png)
 
-A live topology map and card grid of every local dev app, LaunchAgent service, listening dev server and local model server (`oMLX`, `Ollama`, `LM Studio`), updated every 5 seconds while the window or popover is open via `aimon services`. Multi-port hosts (such as `dev.agents.host`) expand into individual services with loopback HTTP health latencies, dependency lines between apps, services and models, and one-click actions to open URLs, focus apps or jump to logs.
+A live topology map and card grid of every local dev app, LaunchAgent service, listening dev server and local model server (`oMLX`, `LM Studio`), updated every 5 seconds while the window or popover is open via `aimon services`. Multi-port hosts (such as `dev.agents.host`) expand into individual services with loopback HTTP health latencies, dependency lines between apps, services and models, and one-click actions to open URLs, focus apps or jump to logs.
 
 ## Hardware
 
@@ -43,7 +43,7 @@ Data sources:
 
 ## Spend
 
-Claude plan limits and Antigravity usage side by side, API spend per day with earlier months, tokens per day over 14 days, 90 days or a year, the 7-day split by model, and tokens and estimated API cost per project for 7 days: the top 6, then the rest on request. A click on a project shows its tokens per day. Ollama cloud spend is optional. Local models are counted as tokens.
+Claude plan limits and Antigravity usage side by side, API spend per day with earlier months, tokens per day over 14 days, 90 days or a year, the 7-day split by model, and tokens and estimated API cost per project for 7 days: the top 6, then the rest on request. A click on a project shows its tokens per day. Local models are counted as tokens.
 
 ## Activity
 

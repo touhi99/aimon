@@ -48,7 +48,6 @@ struct SpendPage: View {
                 tokens(s)
                 models(s)
                 projects(s)
-                if ["live", "off"].contains(s.ollama_limits.source) { ollama(s) }
                 if !claudeOn {
                     HStack {
                         Spacer()
@@ -361,28 +360,5 @@ struct SpendPage: View {
         } }
         .chartXAxis { AxisMarks(values: .stride(by: .day, count: 2)) { _ in AxisValueLabel(format: .dateTime.weekday(.abbreviated)).foregroundStyle(Color.hMut) } }
         .frame(height: 90)
-    }
-
-    private func ollama(_ s: Snapshot) -> some View {
-        let o = s.ollama_limits
-        return panel {
-            HStack {
-                Label13("Ollama cloud")
-                Link("ollama.com", destination: URL(string: "https://ollama.com/dashboard")!).font(.system(size: 12))
-            }
-            if o.source == "off" {
-                Button("Turn on Ollama spend") { store.enable("ollama") }
-            } else {
-            HStack(spacing: 20) {
-                ForEach([("today", o.today), ("7 days", o.week), ("30 days", o.month)], id: \.0) { l, v in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(Fmt.money(v ?? 0)).font(.system(size: 22, weight: .semibold)).monospacedDigit().foregroundStyle(Color.hInk)
-                        Text(l).font(.system(size: 12)).foregroundStyle(Color.hMut)
-                    }
-                }
-                Spacer()
-            }
-            }
-        }
     }
 }
