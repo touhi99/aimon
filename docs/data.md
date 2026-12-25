@@ -5,7 +5,7 @@
 - **Antigravity plan limits** (on when `agy` is installed, toggle with `aimon config agy_limits on|off`): runs `agy usage --json`, cached locally for 3 minutes.
 - **Plan limits** (off by default, `aimon config claude_limits on`): reads the Claude Code token from the macOS Keychain and sends it to `api.anthropic.com/api/oauth/usage`, an undocumented endpoint. `curl` receives the token on standard input, so it does not appear in the process list.
 - **Local models** (`aimon local`): requests, tokens and busy time per model and hour, read from oMLX's `~/.omlx/usage.sqlite3`. The file does not record which app sent a request.
-- **Projects page and Overview trends**: the Backtrail files in `~/Library/Application Support/Backtrail` when present, `git`, `launchctl`, `plutil`, `lsof`, `mdls` and `find`.
+- **Projects page and Overview trends**: the Backtrail files in `~/Library/Application Support/Backtrail` when present, `git`, `launchctl` (`print` when `list` comes back empty, as it does inside a sandbox), `plutil`, `lsof`, `mdls` and `find`.
 - **Hardware page**: power, fan, temperature, GPU, CPU, memory, SSD and battery sensors, and energy, memory and bytes written per process, every 5 seconds while the app runs. Program names and working folders name the app. The oMLX usage file adds the model name to a fan period.
 - **Network page**: `nettop` and `lsof`, sampled while the app runs.
 
