@@ -3,6 +3,7 @@ use crate::shell::{out_of, par_map};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
 pub(crate) struct Listener {
@@ -20,7 +21,7 @@ pub(crate) struct ProcEntry {
 }
 
 pub(crate) struct SysProbe {
-    pub(crate) launchd: HashMap<String, (Option<i64>, i64)>,
+    pub(crate) launchd: LaunchdJobs,
     pub(crate) procs: Vec<ProcEntry>,
     pub(crate) listeners: Vec<Listener>,
     pub(crate) plists: Vec<Value>,
@@ -43,17 +44,39 @@ impl SysProbe {
     }
 }
 
-pub(crate) fn launchd_state() -> HashMap<String, (Option<i64>, i64)> {
-    out_of("launchctl", &["list"])
+type LaunchdJobs = HashMap<String, (Option<i64>, i64)>;
+
+pub(crate) fn launchd_state() -> LaunchdJobs {
+    let listed: LaunchdJobs = out_of("launchctl", &["list"])
         .lines()
         .skip(1)
-        .filter_map(|l| {
-            let mut f = l.split('\t');
-            let pid = f.next()?.parse().ok();
-            let status = f.next()?.parse().unwrap_or(0);
-            Some((f.next()?.to_string(), (pid, status)))
-        })
+        .filter_map(launchd_job)
+        .collect();
+    if listed.is_empty() {
+        printed_launchd_state()
+    } else {
+        listed
+    }
+}
+
+fn printed_launchd_state() -> LaunchdJobs {
+    let Ok(owner) = fs::metadata(home()) else {
+        return HashMap::new();
+    };
+    out_of("launchctl", &["print", &format!("gui/{}", owner.uid())])
+        .lines()
+        .skip_while(|l| *l != "\tservices = {")
+        .skip(1)
+        .take_while(|l| *l != "\t}")
+        .filter_map(launchd_job)
         .collect()
+}
+
+fn launchd_job(line: &str) -> Option<(String, (Option<i64>, i64))> {
+    let mut f = line.split_whitespace();
+    let pid = f.next()?.parse().ok().filter(|pid| *pid != 0);
+    let status = f.next()?.parse().unwrap_or(0);
+    Some((f.collect::<Vec<_>>().join(" "), (pid, status)))
 }
 
 pub(crate) fn ps_table() -> Vec<ProcEntry> {
