@@ -1,3 +1,4 @@
+use crate::outside::{self, Contact, Outcome};
 use chrono::Local;
 use rusqlite::{params, Connection};
 use serde_json::Value;
@@ -60,19 +61,38 @@ pub(crate) fn is_known(host: &str) -> bool {
         "googleapis.com",
         "antigravity.google",
         "1e100.net",
-        "googleusercontent.com",
         "gstatic.com",
-        "cloudflare.com",
-        "akamaitechnologies.com",
-        "akamai.net",
-        "amazonaws.com",
-        "cloudfront.net",
         "yahoo.com",
         "github.com",
         "tailscale.com",
     ]
     .iter()
     .any(|d| host == *d || host.ends_with(&format!(".{d}")))
+}
+
+pub(crate) fn is_shared_hosting(host: &str) -> bool {
+    [
+        "cloudflare.com",
+        "akamaitechnologies.com",
+        "akamai.net",
+        "amazonaws.com",
+        "cloudfront.net",
+        "googleusercontent.com",
+    ]
+    .iter()
+    .any(|d| host.ends_with(&format!(".{d}")))
+}
+
+fn is_expected(process: &str, host: &str) -> bool {
+    is_known(host) || (is_shared_hosting(host) && !is_ai_proc(process))
+}
+
+struct Conn {
+    process: String,
+    pid: String,
+    ip: String,
+    port: String,
+    outcome: Outcome,
 }
 
 pub(crate) fn is_private(ip: &str) -> bool {
@@ -214,18 +234,24 @@ pub(crate) fn net_value(c: &Connection) -> Value {
     )
     .ok();
     tx.commit().expect("commit transaction");
-    let mut conns: Vec<(String, String, String, String)> = vec![];
+    let mut conns: Vec<Conn> = vec![];
     if let Ok(o) = std::process::Command::new("lsof")
-        .args(["-iTCP", "-sTCP:ESTABLISHED", "-nP", "-Fpcn"])
+        .args(["-iTCP", "-sTCP:ESTABLISHED,SYN_SENT", "-nP", "-FpcnT"])
         .output()
     {
         let (mut pid, mut base) = (String::new(), String::new());
+        let mut last_is_outside = false;
         for l in String::from_utf8_lossy(&o.stdout).lines() {
             if let Some(x) = l.strip_prefix('p') {
                 pid = x.to_string();
             } else if let Some(x) = l.strip_prefix('c') {
                 base = proc_name(&format!("{x}.0"));
+            } else if l == "TST=SYN_SENT" {
+                if let Some(last) = conns.last_mut().filter(|_| last_is_outside) {
+                    last.outcome = Outcome::Waiting;
+                }
             } else if let Some(n) = l.strip_prefix('n') {
+                last_is_outside = false;
                 let Some((_, remote)) = n.split_once("->") else {
                     continue;
                 };
@@ -236,12 +262,14 @@ pub(crate) fn net_value(c: &Connection) -> Value {
                 if is_private(ip) {
                     continue;
                 }
-                conns.push((
-                    pid_label(c, &pid, &base),
-                    pid.clone(),
-                    ip.to_string(),
-                    port.to_string(),
-                ));
+                last_is_outside = true;
+                conns.push(Conn {
+                    process: pid_label(c, &pid, &base),
+                    pid: pid.clone(),
+                    ip: ip.to_string(),
+                    port: port.to_string(),
+                    outcome: Outcome::Open,
+                });
             }
         }
     }
@@ -344,6 +372,21 @@ pub(crate) fn net_value(c: &Connection) -> Value {
         name_cache.insert(ip.to_string(), resolved.clone());
         resolved
     };
+    for conn in &conns {
+        let host = name_of(&conn.ip);
+        let contact = Contact {
+            who: &conn.process,
+            host: &host,
+            folder: "",
+            why: "",
+            reported: false,
+            outcome: conn.outcome,
+            ts: now,
+        };
+        outside::save(c, &contact);
+    }
+    outside::read_reports(c);
+    let reached = outside::recent_hosts(c, now - 86400);
     let mut st = c
         .prepare("SELECT proc, SUM(din), SUM(dout) FROM net WHERE ts>=? GROUP BY proc")
         .expect("prepare query");
@@ -353,7 +396,7 @@ pub(crate) fn net_value(c: &Connection) -> Value {
         .map(|row| row.expect("decode query row"))
         .collect();
     let mut names: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
-    for k in conns.iter().map(|x| &x.0) {
+    for k in conns.iter().map(|x| &x.process) {
         if !names.contains(k) {
             names.push(k.clone());
         }
@@ -361,12 +404,17 @@ pub(crate) fn net_value(c: &Connection) -> Value {
     let is_ai = is_ai_proc;
     let mut procs: Vec<Value> = names.iter().map(|n| {
         let (bi, bo) = rows.iter().find(|r| &r.0 == n).map_or((0, 0), |r| (r.1, r.2));
-        let mine: Vec<&(String,String,String,String)> = conns.iter().filter(|x| &x.0 == n).collect();
+        let mine: Vec<&Conn> = conns.iter().filter(|x| &x.process == n).collect();
         let mut hs: Vec<(String, i64)> = vec![];
-        for x in &mine { let h = name_of(&x.2); match hs.iter_mut().find(|e| e.0 == h) { Some(e) => e.1 += 1, None => hs.push((h, 1)) } }
+        for x in &mine { let h = name_of(&x.ip); match hs.iter_mut().find(|e| e.0 == h) { Some(e) => e.1 += 1, None => hs.push((h, 1)) } }
         hs.sort_by_key(|e| Reverse(e.1));
-        let detail: Vec<Value> = mine.iter().take(12).map(|x| json!({"host": name_of(&x.2), "ip": x.2, "port": x.3, "known": is_known(&name_of(&x.2)), "pid": x.1, "up": up.get(&x.1).cloned().unwrap_or_default()})).collect();
-        json!({"name": n, "in": bi, "out": bo, "ai": is_ai(n), "conns": mine.len(), "unknown": mine.iter().filter(|x| !is_known(&name_of(&x.2))).count(), "hosts": hs.iter().take(4).map(|h| h.0.clone()).collect::<Vec<_>>(), "detail": detail})
+        let mut hosts: Vec<String> = hs.into_iter().map(|h| h.0).collect();
+        let folder = n.rsplit_once(" · ").map_or("", |(_, folder)| folder);
+        for host in [folder, n].iter().filter_map(|key| reached.get(*key)).flatten() {
+            if !hosts.contains(host) { hosts.push(host.clone()); }
+        }
+        let detail: Vec<Value> = mine.iter().take(12).map(|x| json!({"host": name_of(&x.ip), "ip": x.ip, "port": x.port, "known": is_expected(n, &name_of(&x.ip)), "waiting": x.outcome == Outcome::Waiting, "pid": x.pid, "up": up.get(&x.pid).cloned().unwrap_or_default()})).collect();
+        json!({"name": n, "in": bi, "out": bo, "ai": is_ai(n), "conns": mine.len(), "unknown": mine.iter().filter(|x| !is_expected(n, &name_of(&x.ip))).count(), "hosts": hosts.iter().take(12).collect::<Vec<_>>(), "detail": detail})
     }).filter(|p| p["in"].as_i64().unwrap_or(0) + p["out"].as_i64().unwrap_or(0) > 0 || p["conns"].as_i64().unwrap_or(0) > 0).collect();
     procs.sort_by_key(|p| {
         (

@@ -35,7 +35,7 @@ pub(crate) fn open_db() -> Connection {
     let ver: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap_or(0);
-    if ver >= 6 {
+    if ver >= 7 {
         return c;
     }
     if ver < 2 {
@@ -85,6 +85,8 @@ pub(crate) fn open_db() -> Connection {
         CREATE TABLE IF NOT EXISTS hwapp(
             ts INTEGER, app TEXT, gpu_j REAL, cpu_j REAL, mem REAL, written REAL, PRIMARY KEY(ts, app)) WITHOUT ROWID;
     ").expect("write to database");
+    c.execute_batch(crate::outside::TABLE)
+        .expect("write to database");
     c.execute("ALTER TABLE tools ADD COLUMN arg TEXT", []).ok();
     c.execute(
         "INSERT OR IGNORE INTO netday SELECT date(ts, 'unixepoch', 'localtime'), proc, SUM(din), SUM(dout) FROM net
@@ -93,7 +95,7 @@ pub(crate) fn open_db() -> Connection {
     )
     .expect("write to database");
     c.execute("ALTER TABLE tools ADD COLUMN msg TEXT", []).ok();
-    c.execute_batch("PRAGMA user_version=6;")
+    c.execute_batch("PRAGMA user_version=7;")
         .expect("write to database");
     c
 }

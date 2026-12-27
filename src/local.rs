@@ -4,6 +4,10 @@ use chrono::Local;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 
+fn per_second(tokens: i64, secs: f64) -> Option<f64> {
+    (secs > 0.0).then(|| (tokens as f64 / secs * 10.0).round() / 10.0)
+}
+
 fn query(uri: &str, sql: &str, since: i64) -> rusqlite::Result<Vec<Value>> {
     let c = Connection::open_with_flags(
         uri,
@@ -11,11 +15,19 @@ fn query(uri: &str, sql: &str, since: i64) -> rusqlite::Result<Vec<Value>> {
     )?;
     let mut st = c.prepare(sql)?;
     let rows = st.query_map([since], |r| {
+        let prompt: i64 = r.get(2)?;
+        let generated: i64 = r.get(3)?;
+        let cached: i64 = r.get(4)?;
         Ok(json!({
             "name": r.get::<_, String>(0)?,
             "requests": r.get::<_, i64>(1)?,
-            "tokens": r.get::<_, i64>(2)?,
-            "busy_secs": r.get::<_, f64>(3)?.round(),
+            "tokens": prompt + generated,
+            "prompt_tokens": prompt,
+            "generated_tokens": generated,
+            "cached_tokens": cached,
+            "prompt_tps": per_second(prompt - cached, r.get(5)?),
+            "generated_tps": per_second(generated, r.get(6)?),
+            "busy_secs": r.get::<_, f64>(7)?.round(),
         }))
     })?;
     rows.collect()
@@ -23,7 +35,8 @@ fn query(uri: &str, sql: &str, since: i64) -> rusqlite::Result<Vec<Value>> {
 
 fn grouped(path: &str, key: &str, since: i64) -> rusqlite::Result<Vec<Value>> {
     let sql = format!(
-        "SELECT {key}, SUM(requests), SUM(prompt_tokens + completion_tokens), SUM(request_seconds)
+        "SELECT {key}, SUM(requests), SUM(prompt_tokens), SUM(completion_tokens), SUM(cached_tokens),
+                SUM(prefill_seconds), SUM(generation_seconds), SUM(request_seconds)
          FROM model_usage_hourly WHERE timestamp_hour >= ? GROUP BY 1 ORDER BY 1"
     );
     query(&format!("file:{path}?mode=ro"), &sql, since)

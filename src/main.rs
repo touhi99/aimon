@@ -6,6 +6,7 @@ mod limits;
 mod local;
 mod logs;
 mod net;
+mod outside;
 mod pace;
 mod repos;
 mod scan;
@@ -44,7 +45,7 @@ fn exit_quietly_on_closed_stdout() {
     }));
 }
 
-const USAGE: &str = "usage: aimon [today | by-project N | by-model N | month [N] | tokens [DAYS] | local [DAYS] | hardware [HOURS | FROM TO] | fails N | sessions DAY_TS | netdays N | commits PATH | logs | services | snapshot | bundle [--usage] [--full] | trace | net | scan | log ...]\n       aimon usage | pace | projects | security | use <target> | config <claude_limits|agy_limits> <on|off> | config workspace <folder> | config scanner <executable|off> [hour]";
+const USAGE: &str = "usage: aimon [today | by-project N | by-model N | month [N] | tokens [DAYS] | local [DAYS] | hardware [HOURS | FROM TO] | fails N | sessions DAY_TS | netdays N | commits PATH | logs | services | snapshot | bundle [--usage] [--full] | trace | net | outside [DAYS] | scan | log ...]\n       aimon usage | pace | projects | security | use <target> | config <claude_limits|agy_limits> <on|off> | config workspace <folder> | config scanner <executable|off> [hour]";
 
 fn main() {
     exit_quietly_on_closed_stdout();
@@ -114,6 +115,7 @@ fn main() {
                 | "fails"
                 | "sessions"
                 | "netdays"
+                | "outside"
                 | "tokens"
                 | "month"
         )
@@ -151,6 +153,10 @@ fn main() {
                 .and_then(|s| s.parse().ok())
                 .unwrap_or_else(|| day_start(0)),
         ),
+        Some("outside") => {
+            outside::read_reports(&c);
+            outside::report(&c, days);
+        }
         Some("netdays") => history::net_days(&c, days.max(1)),
         Some("tokens") => tokens::report(&c, a.get(2).and_then(|s| s.parse().ok()).unwrap_or(14)),
         Some("month") => month_report(&c, a.get(2).and_then(|s| s.parse().ok()).unwrap_or(0)),
