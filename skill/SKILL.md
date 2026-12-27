@@ -13,6 +13,7 @@ Run commands from any folder. Commands that scan first print `scanned N files, M
 | Question | Command |
 |---|---|
 | What network flows are happening? | `aimon net` |
+| Where did programs connect to? | `aimon outside [DAYS]` |
 | Spend today, per project | `aimon today` |
 | Spend per project or model over N days | `aimon by-project N`, `aimon by-model N` |
 | Spend this month, daily series, by app | `aimon month [offset]` (0 = this month, 1 = last) |
@@ -22,7 +23,7 @@ Run commands from any folder. Commands that scan first print `scanned N files, M
 | Agent run length per week, projects maintained (commits on 5+ days in 28) | `aimon pace` |
 | Per project: services running or down, ports, unpushed work | `aimon projects` |
 | Running apps, services, dev servers and model servers, with ports and latency | `aimon services` |
-| Local model requests, tokens and busy time (oMLX) | `aimon local [DAYS]` |
+| Local model requests, tokens, cached tokens, speed and busy time (oMLX) | `aimon local [DAYS]` |
 | LaunchAgent logs, exit status, recent errors | `aimon logs` |
 | Secret and advisory scan results | `aimon security` |
 | What heats the Mac, fan periods, GPU, CPU, memory, SSD history | `aimon hardware [HOURS]` or `aimon hardware FROM TO` (Unix seconds) |
@@ -39,9 +40,10 @@ Output is `{"procs":[...],"since":<unix ts>}`. Per process:
 - `name`: `<binary> · <project folder>`, for example `python3.12 · my-app`.
 - `in`, `out`: TCP bytes received and sent by the process since `since` (from `nettop`), including connections
   that have since closed, so a process with `conns: 0` can still have large totals.
-- `conns` and `detail`: open outbound TCP connections right now, with `host`, `ip`, `port`, `up` (connection age) and `pid`.
+- `conns` and `detail`: outbound TCP connections right now, with `host`, `ip`, `port`, `up` (connection age), `pid` and
+  `waiting` (no answer yet). `hosts` adds the destinations of the last 24 hours.
 - `ai`: the process is recognised as AI-related. `known`: the host is on aimon's list of expected hosts.
-  `unknown` counts hosts that are not. Report `unknown > 0` or `known: false` first.
+  `unknown` counts hosts that are not. For an AI process an address on shared hosting is not known. Report `unknown > 0` or `known: false` first.
 - `host` comes from reverse DNS, so it is often a CDN name (`*.akamaitechnologies.com`, `*.amazonaws.com`) and
   not the service. Say so when explaining it; do not guess the service from the CDN name alone.
 
@@ -49,7 +51,9 @@ It is a snapshot. To explain an entry, name the process, its project, the host, 
 the project's README when unsure).
 
 History: `~/Library/Application Support/aimon/aimon.db`, table `net(ts, proc, din, dout)` holds per-process byte
-deltas per sample, with no hosts. Example:
+deltas per sample, with no hosts. Table `reach` holds the destinations per day and process: `times`, `waiting` (samples in
+which the connection had no answer), `refused`, and `reported` for the ones a program wrote down itself, which carry the
+real host name. Example:
 
 ```
 sqlite3 -readonly "$HOME/Library/Application Support/aimon/aimon.db" \
