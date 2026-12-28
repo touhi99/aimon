@@ -62,7 +62,7 @@ fn http_get(port: u16, path: &str) -> Option<ProbeResult> {
         .split_once("\r\n\r\n")
         .map_or_else(String::new, |(_, b)| b.to_string());
     Some(ProbeResult {
-        ok: (200..400).contains(&status_code),
+        ok: matches!(status_code, 200..=399 | 407),
         status_code,
         latency_ms,
         body,
