@@ -18,15 +18,6 @@ if command -v swift >/dev/null && [ "$(uname)" = Darwin ]; then
   (cd app && swift build --quiet)
 fi
 
-step "ruff format"
-uvx ruff@0.14.5 format --check proxy
-
-step "ruff lint"
-uvx ruff@0.14.5 check proxy
-
-step "mypy"
-uvx mypy==1.18.2 --strict --python-version 3.9 proxy
-
 step "shell syntax"
 bash -n scripts/check
 for f in build.sh install.sh uninstall.sh; do zsh -n "$f"; done

@@ -82,9 +82,3 @@ Reasons behind rules in the code that names alone do not carry.
 ## Command line
 
 - A closed stdout (`aimon ... | head`) exits quietly instead of printing a panic. Other panics and broken sockets keep the default behaviour.
-
-## Proxy
-
-- Requests ask the upstream for `Accept-Encoding: identity`, so usage can be read from the plain reply.
-- Request logging is off, because paths and headers can hold secrets.
-- A failure while recording usage is ignored, so counting does not break a request.

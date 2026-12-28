@@ -2,4 +2,3 @@ target/
 app/.build/
 AIMon.app/
 .DS_Store
-__pycache__/
