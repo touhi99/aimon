@@ -147,7 +147,7 @@ pub(crate) fn fetch_limits() -> Value {
         .and_then(|t| t.elapsed().ok())
         .is_some_and(|e| e.as_secs() < 86400);
     let live = (|| -> Option<Value> {
-        if skip || backing_off {
+        if cfg!(test) || std::env::var_os("AIMON_NO_KEYCHAIN").is_some() || skip || backing_off {
             return None;
         }
         let o = std::process::Command::new("security")
