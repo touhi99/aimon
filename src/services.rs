@@ -156,8 +156,6 @@ fn load_agents(
 
 fn title_case(id: &str) -> String {
     match id {
-        "omlx" => "oMLX".into(),
-        "lmstudio" => "LM Studio".into(),
         "aimon" => "AI Monitor".into(),
         _ => id
             .split(['-', '_'])
@@ -226,7 +224,16 @@ fn infer_agent_id(label: &str, project: Option<&str>) -> String {
             return mid;
         }
     }
-    project.map_or_else(|| slug(label), slug)
+    let Some(project) = project.map(slug) else {
+        return slug(label);
+    };
+    match parts.last() {
+        Some(role) if !matches!(*role, "host" | "server" | "serve" | "web" | "app") => {
+            let family = project.split('-').next().unwrap_or(&project);
+            format!("{family}-{}", slug(role))
+        }
+        _ => project,
+    }
 }
 
 fn loopback_url(port: u16) -> String {
@@ -249,6 +256,15 @@ fn load_config_deps(cfg: &Value) -> HashMap<String, Vec<String>> {
         }
     }
     out
+}
+
+fn load_model_servers(cfg: &Value) -> Vec<(String, u16)> {
+    cfg["model_servers"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, port)| Some((name.clone(), u16::try_from(port.as_u64()?).ok()?)))
+        .collect()
 }
 
 fn infer_dependencies(nodes: &mut [Value], cfg_deps: &HashMap<String, Vec<String>>) {
@@ -364,12 +380,9 @@ pub(crate) fn report_value(probe: &SysProbe) -> Value {
     let mut nodes: Vec<Value> = Vec::new();
     let mut claimed_ports: HashSet<u16> = HashSet::new();
 
-    let infra_specs: [(&str, &str, u16, &str); 2] = [
-        ("omlx", "oMLX", 8010, "/v1/models"),
-        ("lmstudio", "LM Studio", 1234, "/v1/models"),
-    ];
-    let infra_probes = par_map(&infra_specs, |(_, _, port, path)| http_get(*port, path));
-    for ((id, name, port, _), probe) in infra_specs.iter().zip(infra_probes) {
+    let model_servers = load_model_servers(&cfg);
+    let infra_probes = par_map(&model_servers, |(_, port)| http_get(*port, "/v1/models"));
+    for ((name, port), probe) in model_servers.iter().zip(infra_probes) {
         let listener = all_listeners.iter().find(|l| l.port == *port);
         let up = probe.as_ref().is_some_and(|p| p.ok) || listener.is_some();
         if up {
@@ -402,7 +415,7 @@ pub(crate) fn report_value(probe: &SysProbe) -> Value {
             .and_then(|p| proc_by_pid.get(&p))
             .map(|(rss, _, _)| *rss / 1024);
         nodes.push(json!({
-            "id": id,
+            "id": slug(name),
             "name": name,
             "group": "infra",
             "kind": "infra",
@@ -474,12 +487,14 @@ pub(crate) fn report_value(probe: &SysProbe) -> Value {
             .pid
             .and_then(|p| proc_by_pid.get(&p))
             .map(|(_, e, _)| (*e).to_string());
+        let mut own_ports = Vec::new();
         if probed.len() > 1 {
             for (port, res) in probed {
-                let (id, display) = res
-                    .as_ref()
-                    .and_then(|r| parse_manifest_meta(&r.body))
-                    .unwrap_or_else(|| (format!("svc-{port}"), None));
+                let Some((id, display)) = res.as_ref().and_then(|r| parse_manifest_meta(&r.body))
+                else {
+                    own_ports.push((port, res));
+                    continue;
+                };
                 let ok = res.as_ref().is_some_and(|r| r.ok);
                 let lat = res.as_ref().map(|r| r.latency_ms);
                 let detail = match lat {
@@ -507,14 +522,25 @@ pub(crate) fn report_value(probe: &SysProbe) -> Value {
                     "depends_on": [],
                 }));
             }
-            continue;
+            if own_ports.is_empty() {
+                continue;
+            }
+        } else {
+            own_ports = probed;
         }
 
         let id = infer_agent_id(&ag.label, ag.project.as_deref());
-        let (port, res) = probed
+        let ports: Vec<u16> = own_ports.iter().map(|(p, _)| *p).collect();
+        let port = ports.first().copied();
+        let port_list = ports
+            .iter()
+            .map(|p| format!(":{p}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let res = own_ports
             .into_iter()
-            .next()
-            .map_or((None, None), |(p, r)| (Some(p), r));
+            .filter_map(|(_, r)| r)
+            .max_by_key(|r| (!r.ok, r.latency_ms));
         let status = if ag.pid.is_some() {
             if res.as_ref().is_some_and(|r| !r.ok) {
                 "degraded"
@@ -527,9 +553,9 @@ pub(crate) fn report_value(probe: &SysProbe) -> Value {
             "idle"
         };
         let detail = match (port, &res, status) {
-            (Some(p), Some(r), _) if r.ok => format!(":{p} · {}ms", r.latency_ms),
-            (Some(p), Some(_), _) => format!(":{p} · health check failed"),
-            (Some(p), None, _) => format!(":{p} listening"),
+            (Some(_), Some(r), _) if r.ok => format!("{port_list} · {}ms", r.latency_ms),
+            (Some(_), Some(_), _) => format!("{port_list} · health check failed"),
+            (Some(_), None, _) => format!("{port_list} listening"),
             (None, _, "down") => {
                 if ag.exit_status != 0 {
                     format!("stopped (exit {})", ag.exit_status)
@@ -553,7 +579,7 @@ pub(crate) fn report_value(probe: &SysProbe) -> Value {
             "kind": ag.kind,
             "status": status,
             "port": port,
-            "ports": port.map_or_else(Vec::new, |p| vec![p]),
+            "ports": ports,
             "url": url,
             "health": res.as_ref().map(|r| if r.ok { "ok" } else { "fail" }),
             "latency_ms": res.as_ref().map(|r| r.latency_ms),

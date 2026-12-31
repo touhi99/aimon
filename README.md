@@ -42,6 +42,7 @@ The `aimon` command is built at `target/release/aimon`; link it into a folder on
 
 - Projects come from [Backtrail](https://github.com/touhi99/backtrail) when it is installed, otherwise from the git
   repositories in one folder: `aimon config workspace ~/code`.
+- Local model servers are listed by name and port in `config.json`: [docs/tabs.md](docs/tabs.md#live-apps).
 - Other tools report model calls as JSON lines in an inbox folder: [docs/inbox.md](docs/inbox.md).
 - Security findings come from a scanner that writes `security.json`: [docs/security.md](docs/security.md).
 - `aimon today`, `aimon by-project 7` and `aimon security` print the same data in a terminal.
