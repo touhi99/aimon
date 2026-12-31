@@ -17,7 +17,9 @@ A ring for each plan that is on, API spend this month, tokens in 7 days and fail
 
 ![The Live Apps page](apps-dark.png)
 
-A live topology map and card grid of every local dev app, LaunchAgent service, listening dev server and local model server (`oMLX`, `LM Studio`), updated every 5 seconds while the window or popover is open via `aimon services`. Multi-port hosts (such as `dev.agents.host`) expand into individual services with loopback HTTP health latencies, dependency lines between apps, services and models, and one-click actions to open URLs, focus apps or jump to logs. A port counts as healthy when it answers with status 200 to 399, or with 407: a proxy that asks for a password is running.
+A live topology map and card grid of every local dev app, LaunchAgent service, listening dev server and local model server, updated every 5 seconds while the window or popover is open via `aimon services`. A program that listens on several ports gets one card per port that names itself in `/api/manifest`; its other ports share one card, named after its LaunchAgent. Cards carry loopback HTTP health latencies, dependency lines between apps, services and models, and one-click actions to open URLs, focus apps or jump to logs. A port counts as healthy when it answers with status 200 to 399, or with 407: a proxy that asks for a password is running.
+
+Local model servers come from the `model_servers` map in aimon's own `config.json`, a name and a port each: `{"model_servers": {"oMLX": 8010}}`. Each is asked for its models at `/v1/models`. Without the map, none are shown.
 
 ## Hardware
 
