@@ -62,7 +62,7 @@ struct LogsPage: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12)], spacing: 12) {
                     ForEach(d.services) { tile($0) }
                 }
-                if let s = d.services.first(where: { $0.label == nav.project }) {
+                if let s = d.services.first(where: { $0.label == nav.service }) {
                     detail(s)
                 }
                 HStack(spacing: 14) {
@@ -91,9 +91,9 @@ struct LogsPage: View {
     }
 
     private func tile(_ s: LogService) -> some View {
-        let on = nav.project == s.label
+        let on = nav.service == s.label
         let c = color(s)
-        return Button { withAnimation(.easeOut(duration: 0.15)) { nav.project = on ? nil : s.label } } label: {
+        return Button { withAnimation(.easeOut(duration: 0.15)) { nav.service = on ? nil : s.label } } label: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     Circle().fill(c).frame(width: 9, height: 9).shadow(color: c == emerald || s.failing ? c : .clear, radius: 4)
@@ -121,7 +121,7 @@ struct LogsPage: View {
             .housePanel(16, accent: on ? emerald : nil)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.fullArea)
     }
 
     private func detail(_ s: LogService) -> some View {
@@ -137,7 +137,7 @@ struct LogsPage: View {
                     NSWorkspace.shared.open([URL(fileURLWithPath: s.path)], withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Console.app"), configuration: NSWorkspace.OpenConfiguration())
                 }
                 .controlSize(.small)
-                CloseButton { withAnimation(.easeOut(duration: 0.15)) { nav.project = nil } }
+                CloseButton { withAnimation(.easeOut(duration: 0.15)) { nav.service = nil } }
             }
             ScrollViewReader { proxy in
                 ScrollView {

@@ -75,7 +75,7 @@ struct HardwarePage: View {
             .housePanel(14, accent: on ? t.tint : nil)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.fullArea)
         .help(words.detail)
     }
 

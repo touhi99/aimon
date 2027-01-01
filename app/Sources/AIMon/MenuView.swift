@@ -39,7 +39,7 @@ extension Store {
     var attention: [Attention] {
         var out: [Attention] = []
         for p in projects?.projects ?? [] where !p.down.isEmpty {
-            out.append(Attention(level: .red, text: "\(p.name): service stopped", detail: p.down.joined(separator: ", "), page: 5, project: p.down.first))
+            out.append(Attention(level: .red, text: "\(p.name): service stopped", detail: p.down.joined(separator: ", "), page: 1, project: p.down.first))
         }
         if let l = snap?.limits, l.source == "live" {
             for (name, lim) in [("5-hour session", l.session), ("weekly", l.weekly)] {
@@ -119,50 +119,55 @@ struct MenuView: View {
         return FileManager.default.fileExists(atPath: plist.path)
     }
 
-    private var claudeRow: some View {
-        let l = store.snap?.limits
-        let stale = l?.source == "stale" ? " · stale" : ""
-        return planRow(.claude, title: "Claude plan" + stale, detail: Fmt.resets(l?.weekly?.resets_at),
-                       session: l?.session?.pct.map { "\(Int($0.rounded()))% used" })
-    }
-
-    private var agyRow: some View {
-        let al = store.snap?.agy_limits
-        let agy = store.snap?.antigravity
-        let live = al?.source == "live" || al?.source == "stale"
-        let stale = al?.source == "stale" ? " · stale" : ""
-        let detail: String = if live, let r = al?.weekly?.resets_at, !Fmt.resets(r).isEmpty {
-            Fmt.resets(r)
-        } else {
-            "\(Fmt.tokens(agy?.week_tokens ?? 0)) tokens this week"
+    private func planRow(_ provider: PlanProvider) -> some View {
+        let claude = provider == .claude
+        let use = PlanUse(store, provider)
+        let source = claude ? store.snap?.limits.source : store.snap?.agy_limits?.source
+        return HStack(spacing: 14) {
+            PlanRings(use: use, size: 60, stroke: 6) {
+                Text(claude ? "C" : "A").font(.system(size: 17, weight: .heavy)).foregroundStyle(Color.hInk)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text((claude ? "Claude plan" : "Antigravity") + (source == "stale" ? " (stale)" : ""))
+                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.hInk)
+                if use.known {
+                    limitLine("Week", use.week, outer: true)
+                    limitLine("5-hour", use.session, outer: false)
+                } else if !claude {
+                    Text("\(Fmt.tokens(store.snap?.antigravity?.week_tokens ?? 0)) tokens this week")
+                        .font(.system(size: 12)).foregroundStyle(Color.hMut)
+                }
+            }
         }
-        return planRow(.antigravity, title: "Antigravity" + stale, detail: detail,
-                       session: live ? al?.session?.pct.map { "\(Int($0.rounded()))% used" } : nil)
     }
 
-    private func planRow(_ provider: PlanProvider, title: String, detail: String, session: String?) -> some View {
-        HStack(spacing: 14) {
-            PlanRing(store: store, provider: provider, size: 60)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.hInk)
-                Text(detail).font(.system(size: 12)).foregroundStyle(Color.hMut)
+    @ViewBuilder private func limitLine(_ name: String, _ limit: Snapshot.Limit?, outer: Bool) -> some View {
+        if let pct = limit?.pct {
+            HStack(spacing: 6) {
+                ZStack {
+                    Circle().strokeBorder(Color.hInk.opacity(outer ? 1 : 0.25), lineWidth: 1.5)
+                    Circle().strokeBorder(Color.hInk.opacity(outer ? 0.25 : 1), lineWidth: 1.5).padding(3)
+                }
+                .frame(width: 12, height: 12)
+                Text(name).foregroundStyle(Color.hSoft).frame(width: 42, alignment: .leading)
+                Text("\(Int(pct.rounded()))% used").fontWeight(.semibold).monospacedDigit()
+                    .foregroundStyle(LimitLevel(pct) == .calm ? Color.hInk : LimitLevel(pct).tint)
+                Spacer(minLength: 4)
+                Text(Fmt.resets(limit?.resets_at)).foregroundStyle(Color.hMut)
             }
-            Spacer()
-            if let session {
-                TodayStat(label: "5-hour", value: session).fixedSize()
-            }
+            .font(.system(size: 12)).lineLimit(1)
         }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if store.snap?.claudePlanOn == true { claudeRow }
-            if store.snap?.agyPlanOn == true { agyRow }
+            if store.snap?.claudePlanOn == true { planRow(.claude) }
+            if store.snap?.agyPlanOn == true { planRow(.antigravity) }
             HStack(spacing: 8) {
                 TodayStat(label: "API today", value: Fmt.money(store.snap?.api.today ?? 0)).fixedSize(horizontal: store.hardware != nil, vertical: false)
                 if let hw = store.hardware {
                     Button { openApp(8, nil) } label: { hardwareStrip(hw) }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.fullArea)
                         .help("Open Hardware")
                 }
             }
@@ -218,7 +223,7 @@ struct MenuView: View {
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.hLineStrong, lineWidth: 1))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.fullArea)
 
                 Button { openApp(6, nil) } label: {
                     Text("Open Monitor")
@@ -231,9 +236,12 @@ struct MenuView: View {
                         )
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.fullArea)
             }
 
+            if let stale = store.staleNote {
+                Label(stale, systemImage: "exclamationmark.triangle.fill").font(.system(size: 11.5)).foregroundStyle(Color.hRose)
+            }
             HStack {
                 if hasLaunchAgent {
                     Label("Starts at login", systemImage: "checkmark.circle.fill")
@@ -250,11 +258,11 @@ struct MenuView: View {
                 Button {
                     store.refreshServices()
                     store.refresh(forceFull: true)
-                } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.borderless).foregroundStyle(Color.hMut).help("Refresh")
+                } label: { Image(systemName: "arrow.clockwise").frame(width: 26, height: 24).contentShape(Rectangle()) }.buttonStyle(.borderless).foregroundStyle(Color.hMut).help("Refresh")
                 Button {
                     store.flushPendingTime()
                     NSApp.terminate(nil)
-                } label: { Image(systemName: "power") }.buttonStyle(.borderless).foregroundStyle(Color.hMut).help("Quit")
+                } label: { Image(systemName: "power").frame(width: 26, height: 24).contentShape(Rectangle()) }.buttonStyle(.borderless).foregroundStyle(Color.hMut).help("Quit")
             }
         }
         .padding(16)
@@ -321,6 +329,6 @@ struct MenuView: View {
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.hLine, lineWidth: 1))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.fullArea)
     }
 }

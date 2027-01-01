@@ -29,11 +29,20 @@ pub(crate) fn config_cmd(a: &[String]) {
         return;
     };
     let path = data_dir().join("config.json");
-    let mut cfg = fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .filter(serde_json::Value::is_object)
-        .unwrap_or(serde_json::json!({}));
+    let mut cfg = match fs::read_to_string(&path) {
+        Ok(text) => match serde_json::from_str::<Value>(&text) {
+            Ok(v) if v.is_object() => v,
+            _ => {
+                eprintln!("{} is not valid JSON, nothing changed", path.display());
+                return;
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
+        Err(e) => {
+            eprintln!("{}: {e}", path.display());
+            return;
+        }
+    };
     if k == "workspace" {
         let Ok(dir) =
             fs::canonicalize(v)
@@ -207,14 +216,24 @@ pub(crate) fn fetch_limits() -> Value {
 }
 
 pub(crate) fn drop_reset_windows(mut v: Value, now: i64) -> Value {
-    for k in ["session", "weekly", "weekly_sonnet", "weekly_opus"] {
-        let past = v[k]["resets_at"]
+    let past = |limit: &Value| {
+        limit["resets_at"]
             .as_str()
             .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
-            .is_some_and(|t| t.timestamp() < now);
-        if past {
+            .is_some_and(|t| t.timestamp() < now)
+    };
+    for k in ["session", "weekly", "weekly_sonnet", "weekly_opus"] {
+        if past(&v[k]) {
             v[k] = Value::Null;
         }
+    }
+    for group in v["groups"].as_array_mut().into_iter().flatten() {
+        if let Some(buckets) = group["buckets"].as_array_mut() {
+            buckets.retain(|b| !past(b));
+        }
+    }
+    if let Some(groups) = v["groups"].as_array_mut() {
+        groups.retain(|g| g["buckets"].as_array().is_some_and(|b| !b.is_empty()));
     }
     v
 }
@@ -371,7 +390,7 @@ pub(crate) fn fetch_agy_limits() -> Value {
         None => match last {
             Some(mut v) => {
                 v["source"] = json!("stale");
-                v
+                drop_reset_windows(v, now)
             }
             None => json!({"source": "none"}),
         },

@@ -40,7 +40,7 @@ pub(crate) fn report(c: &mut Connection, opts: &BundleOptions) {
             let usage_v = include_usage.then(|| usage_value(c));
             let pace_v = include_usage.then(|| pace::report_value(c));
             let trace_v = include_full.then(|| trace_value(c));
-            let net_v = include_full.then(|| net_value(c));
+            let net_v = net_value(c);
             let (probe, projects_v, services_v) = sys_handle.join().expect("system probe thread");
             (
                 snap, usage_v, pace_v, net_v, trace_v, probe, projects_v, services_v,

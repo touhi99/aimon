@@ -330,7 +330,7 @@ enum ProcessName {
             return repository(text(4096) { sensor_process_folder(pid, $0, Int32($1)) }) ?? program
         }
         if let bundle = path.split(separator: "/").first(where: { $0.hasSuffix(".app") }) {
-            return String(bundle.dropLast(4))
+            return bundle == "Xcode.app" && program != "Xcode" ? "App builds (Xcode tools)" : String(bundle.dropLast(4))
         }
         if path.isEmpty || systemFolders.contains(where: path.hasPrefix) { return system(program) }
         return program

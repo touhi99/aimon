@@ -146,13 +146,21 @@ fn dated(lines: Vec<(i64, String)>, marks: &[Mark], now: i64) -> Vec<Value> {
         .collect()
 }
 
+fn reports_zero_errors(lower: &str) -> bool {
+    let digit = |c: char| c.is_ascii_digit();
+    lower
+        .match_indices("0 error")
+        .any(|(at, _)| !lower[..at].ends_with(digit))
+        || ["errors: 0", "errors=0"].iter().any(|zero| {
+            lower
+                .match_indices(zero)
+                .any(|(at, _)| !lower[at + zero.len()..].starts_with(digit))
+        })
+}
+
 fn is_error(line: &str) -> bool {
     let l = line.to_lowercase();
-    if l.contains("0 errors")
-        || l.contains("0 error")
-        || l.contains("errors: 0")
-        || l.contains("errors=0")
-    {
+    if reports_zero_errors(&l) {
         return false;
     }
     [
@@ -196,13 +204,7 @@ pub(crate) fn report_value(
         let Some(label) = d["Label"].as_str() else {
             continue;
         };
-        let mut paths: Vec<&str> = [&d["StandardOutPath"], &d["StandardErrorPath"]]
-            .iter()
-            .filter_map(|v| v.as_str())
-            .filter(|p| *p != "/dev/null")
-            .collect();
-        paths.dedup();
-        let Some(path) = paths.first().map(PathBuf::from) else {
+        let Some(path) = log_path(d).map(PathBuf::from) else {
             continue;
         };
         rotate(&path);
@@ -261,4 +263,35 @@ pub(crate) fn report_value(
         )
     });
     json!({ "dir": log_dir(), "services": out })
+}
+
+fn log_path(plist: &Value) -> Option<&str> {
+    ["StandardOutPath", "StandardErrorPath"]
+        .iter()
+        .filter_map(|key| plist[*key].as_str())
+        .find(|path| *path != "/dev/null")
+}
+
+pub(crate) fn lines_between(c: &Connection, from: i64, to: i64, wanted: &str) -> Vec<Value> {
+    let now = Local::now().timestamp();
+    let wanted = wanted.to_lowercase();
+    let mut out = vec![];
+    for plist in crate::sysprobe::launch_agent_plists() {
+        let (Some(label), Some(path)) = (plist["Label"].as_str(), log_path(&plist)) else {
+            continue;
+        };
+        for line in dated(tail(Path::new(path)), &marks(c, path), now) {
+            let time = line["t"].as_i64().unwrap_or(0);
+            let text = line["text"].as_str().unwrap_or("");
+            let matches = if wanted.is_empty() {
+                line["err"] == true
+            } else {
+                text.to_lowercase().contains(&wanted)
+            };
+            if matches && (from..=to).contains(&time) {
+                out.push(json!({"kind": "log", "id": "", "t": time, "who": label, "title": crate::mask::mask(text), "fail": if line["err"] == true { "Log error" } else { "" }}));
+            }
+        }
+    }
+    out
 }

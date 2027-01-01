@@ -190,25 +190,30 @@ struct SpendPage: View {
         var apps = s.api.by_app
         var label = "this month"
         if past {
-            if let m = store.month, let start = Fmt.parseDay(m.first) {
+            if !store.failedLoads.contains("month"), let m = store.month, let start = Fmt.parseDay(m.first) {
                 days = m.daily.enumerated().map { Day(day: cal.date(byAdding: .day, value: $0.offset, to: start)!, value: $0.element) }
                 total = m.total
                 apps = m.by_app
                 label = m.label
-            } else { total = 0; apps = []; label = "…" }
+            } else {
+                days = []
+                total = 0
+                apps = []
+                label = store.failedLoads.contains("month") ? "could not be read" : "…"
+            }
         }
         let sel = hoverApi.flatMap { h in days.first { cal.isDate($0.day, inSameDayAs: h) } }
         return panel {
             HStack(spacing: 8) {
                 Text("API spend").font(.system(size: 13)).foregroundStyle(Color.hMut)
                 Spacer()
-                Button { store.setMonth(store.monthBack + 1) } label: { Image(systemName: "chevron.left") }
+                Button { store.setMonth(store.monthBack + 1) } label: { Image(systemName: "chevron.left").frame(width: 26, height: 24).contentShape(Rectangle()) }
                     .buttonStyle(.borderless).disabled(past && store.month?.has_prev == false)
-                Button { store.setMonth(store.monthBack - 1) } label: { Image(systemName: "chevron.right") }
+                Button { store.setMonth(store.monthBack - 1) } label: { Image(systemName: "chevron.right").frame(width: 26, height: 24).contentShape(Rectangle()) }
                     .buttonStyle(.borderless).disabled(!past)
             }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(Fmt.money(sel?.value ?? total)).font(.system(size: 30, weight: .semibold)).monospacedDigit().foregroundStyle(Color.hInk)
+                Text(past && days.isEmpty ? "–" : Fmt.money(sel?.value ?? total)).font(.system(size: 30, weight: .semibold)).monospacedDigit().foregroundStyle(Color.hInk)
                 Text(sel.map { $0.day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) } ?? label)
                     .font(.system(size: 13)).foregroundStyle(Color.hMut)
             }
@@ -226,12 +231,16 @@ struct SpendPage: View {
                     ForEach(apps.prefix(4)) { a in Pill(text: "\(a.name) \(Fmt.money(a.cost))", tint: .hAmber) }
                 }
             }
+            if !past, let unpriced = s.api.unpriced, unpriced > 0 {
+                Text("\(Fmt.tokens(unpriced)) tokens this month have no price yet and are not in the total.")
+                    .font(.system(size: 12.5)).foregroundStyle(Color.hOrange)
+            }
         }
     }
 
     private func tokens(_ s: Snapshot) -> some View {
         let n = store.tokenDays
-        let raw = n == 14 ? s.daily_tokens : (store.tokenHistory ?? s.daily_tokens)
+        let raw = n == 14 ? s.daily_tokens : (store.tokenHistory ?? [])
         let days = last14(raw.map(Double.init))
         let cal = Calendar.current
         let sel = hoverTok.flatMap { h in days.first { cal.isDate($0.day, inSameDayAs: h) } }
@@ -240,11 +249,14 @@ struct SpendPage: View {
         return panel {
             PanelHeader(title: "Tokens per day", options: ranges, value: store.tokenDays, pick: store.setTokenDays)
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(Fmt.tokens(Int(sel?.value ?? Double(headline)))).font(.system(size: 30, weight: .semibold)).monospacedDigit().foregroundStyle(Color.hInk)
+                Text(raw.isEmpty ? "–" : Fmt.tokens(Int(sel?.value ?? Double(headline)))).font(.system(size: 30, weight: .semibold)).monospacedDigit().foregroundStyle(Color.hInk)
                 Text(sel.map { $0.day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) } ?? (n == 14 ? "last 7 days" : n == 90 ? "last 90 days" : "last year"))
                     .font(.system(size: 13)).foregroundStyle(Color.hMut)
                 Spacer()
                 Text("\(Int(((s.cache_hit ?? s.claude.cache_hit) * 100).rounded()))% from cache today").font(.system(size: 12.5)).foregroundStyle(Color.hMut)
+            }
+            if raw.isEmpty {
+                LoadNote(store: store, key: "tokens", waiting: "Reading history…") { store.setTokenDays(n) }
             }
             Chart(days) { d in
                 AreaMark(x: .value("d", d.day, unit: .day), y: .value("t", d.value))
@@ -332,7 +344,7 @@ struct SpendPage: View {
                             .frame(height: 30)
                             .padding(.horizontal, 8)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.fullArea)
                         if on, let d = p.daily { series(d).padding(.horizontal, 8).padding(.bottom, 8) }
                     }
                     .hoverRow(on)
@@ -344,7 +356,7 @@ struct SpendPage: View {
                         .font(.system(size: 13, weight: .medium)).foregroundStyle(emerald)
                         .frame(maxWidth: .infinity, minHeight: 32).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.fullArea)
             }
         }
     }

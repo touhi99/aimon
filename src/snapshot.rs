@@ -1,7 +1,7 @@
 use crate::db::CallRow;
 use crate::limits::{fetch_agy_limits, fetch_limits};
 use crate::scan::load_aliases;
-use crate::spend::{cost_of, day_start, load_prices};
+use crate::spend::{cost_of, date_of, day_start, days_between, load_prices};
 use chrono::{Datelike, Local, TimeZone};
 use rusqlite::Connection;
 use serde_json::Value;
@@ -55,6 +55,8 @@ pub(crate) fn snapshot_value(c: &Connection) -> Value {
             .map(|row| row.expect("decode query row"))
             .collect();
 
+        let today = date_of(today0);
+        let mut unpriced = 0i64;
         let mut hourly = vec![[0i64; 2]; 24];
         let mut daily_tokens = vec![0i64; 14];
         let mut api_daily = vec![0f64; 14];
@@ -68,11 +70,7 @@ pub(crate) fn snapshot_value(c: &Connection) -> Value {
         let (mut c_week, mut a_week) = (0i64, 0i64);
         for (ts, source, pr, m, i, o, cr, w5, w1, kind, over) in &rows {
             let tok = i + o + cr + w5 + w1;
-            let didx = if *ts >= today0 {
-                13
-            } else {
-                13 - usize::try_from(((today0 - ts + 86399) / 86400).min(13)).unwrap_or(0)
-            };
+            let didx = 13 - days_between(date_of(*ts), today).min(13);
             let in_chart = *ts >= fortnight0;
             if in_chart {
                 daily_tokens[didx] += tok;
@@ -92,6 +90,9 @@ pub(crate) fn snapshot_value(c: &Connection) -> Value {
                 }
                 if *ts >= month0 {
                     api_month += cost;
+                    if over.is_none() && !prices.contains_key(m) {
+                        unpriced += tok;
+                    }
                 }
                 if *ts >= month0 {
                     let e = api_by
@@ -166,7 +167,7 @@ pub(crate) fn snapshot_value(c: &Connection) -> Value {
             "generated": now,
             "limits": limits,
             "agy_limits": agy_limits,
-            "api": {"today": api_today, "week": api_week, "month": api_month,
+            "api": {"today": api_today, "week": api_week, "month": api_month, "unpriced": unpriced,
                     "daily": api_daily, "by_app": av.iter().map(|(k,v)| json!({"name": k, "cost": v.0, "tokens": v.1})).collect::<Vec<_>>()},
             "claude": {"today_tokens": c_tok, "week_tokens": c_week, "output": c_out, "cache_read": c_cr, "cache_hit": c_cr as f64 / denom},
             "antigravity": {"today_tokens": a_tok, "week_tokens": a_week, "output": a_out, "cache_read": a_cr, "cache_hit": a_cr as f64 / a_denom},

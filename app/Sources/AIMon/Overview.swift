@@ -3,63 +3,102 @@ import SwiftUI
 
 enum PlanProvider { case claude, antigravity }
 
+extension LimitLevel {
+    var tint: Color {
+        switch self {
+        case .calm: emerald
+        case .high: Color(nsColor: .systemOrange)
+        case .critical: Color(nsColor: .systemRed)
+        }
+    }
+}
+
+struct PlanUse {
+    var week: Snapshot.Limit?
+    var session: Snapshot.Limit?
+
+    @MainActor init(_ store: Store, _ provider: PlanProvider) {
+        switch provider {
+        case .claude:
+            week = store.snap?.limits.weekly
+            session = store.snap?.limits.session
+        case .antigravity:
+            guard let al = store.snap?.agy_limits, al.source == "live" || al.source == "stale" else { return }
+            week = al.weekly
+            session = al.session
+        }
+    }
+
+    var known: Bool { week?.pct != nil || session?.pct != nil }
+}
+
+struct LimitArc: View {
+    var pct: Double?
+    var stroke: CGFloat
+
+    var body: some View {
+        ZStack {
+            Circle().strokeBorder(Color.white.opacity(0.08), lineWidth: stroke)
+            if let pct, pct > 0 {
+                let tint = LimitLevel(pct).tint
+                Circle()
+                    .inset(by: stroke / 2)
+                    .trim(from: 0, to: min(max(pct, 3), 100) / 100)
+                    .stroke(tint, style: StrokeStyle(lineWidth: stroke, lineCap: .butt))
+                    .rotationEffect(.degrees(-90))
+                    .shadow(color: tint.opacity(0.3), radius: 5)
+            }
+        }
+    }
+}
+
+struct PlanRings<Center: View>: View {
+    var use: PlanUse
+    var size: CGFloat
+    var stroke: CGFloat
+    @ViewBuilder var center: Center
+
+    var body: some View {
+        ZStack {
+            LimitArc(pct: use.week?.pct, stroke: stroke)
+            LimitArc(pct: use.session?.pct, stroke: stroke).padding(stroke * 1.45)
+            center
+        }
+        .frame(width: size, height: size)
+    }
+}
+
 struct PlanRing: View {
     @ObservedObject var store: Store
     var provider: PlanProvider
-    var size: CGFloat = 148
+    var size: CGFloat = 118
 
     var body: some View {
-        let l = store.snap?.limits
-        let claude = provider == .claude
-        let al = store.snap?.agy_limits
-        let agyActive = al?.source == "live" || al?.source == "stale"
-        let week = claude ? l?.weekly?.pct : agyActive ? (al?.weekly?.pct ?? al?.session?.pct) : nil
-        let agy = claude ? nil : store.snap?.antigravity
-        let agyToday = agy?.today_tokens ?? 0
-        let agyWeek = agy?.week_tokens ?? 0
-        let ringValue: Double = if let week {
-            week / 100
-        } else if agyToday > 0 {
-            max(0.08, agy?.cache_hit ?? 0)
-        } else if agyWeek > 0 {
-            0.25
-        } else {
-            0
+        let use = PlanUse(store, provider)
+        PlanRings(use: use, size: size, stroke: size / 17) {
+            VStack(spacing: 2) {
+                Text(provider == .claude ? "Claude" : "Antigravity")
+                    .font(.system(size: 10.5, weight: .medium)).foregroundStyle(Color.hMut)
+                if use.known {
+                    line(use.week?.pct, "week")
+                    line(use.session?.pct, "5h")
+                } else {
+                    Text(provider == .claude ? "–" : Fmt.tokens(store.snap?.antigravity?.week_tokens ?? 0))
+                        .font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.hInk)
+                    if provider == .antigravity {
+                        Text("tokens, 7 days").font(.system(size: 10)).foregroundStyle(Color.hMut)
+                    }
+                }
+            }
         }
-        let ringColors: [Color] = if let week, week >= 85 {
-            [Color.hOrange, Color.hRose]
-        } else if week != nil {
-            [emerald, Color.hAmber]
-        } else {
-            [emerald, Color.hSky]
-        }
-        let primary: String = if let week {
-            "\(Int(week.rounded()))%"
-        } else if agyToday > 0 {
-            Fmt.tokens(agyToday)
-        } else if agyWeek > 0 {
-            Fmt.tokens(agyWeek)
-        } else {
-            "–"
-        }
-        let caption: String = if claude {
-            size < 100 ? "wk used" : "Claude week used"
-        } else if week != nil {
-            size < 100 ? "wk used" : "agy week used"
-        } else if agyToday > 0 {
-            "agy today"
-        } else {
-            "agy 7d"
-        }
-        HouseRing(value: ringValue, colors: ringColors, size: size, stroke: size / 11.5) {
-            VStack(spacing: 1) {
-                Text(primary)
-                    .font(.system(size: size * 0.22, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.hInk)
-                Text(caption)
-                    .font(.system(size: max(10.5, size * 0.08)))
-                    .foregroundStyle(Color.hMut)
+        .help("Outer ring: week. Inner ring: 5-hour limit.")
+    }
+
+    @ViewBuilder private func line(_ pct: Double?, _ name: String) -> some View {
+        if let pct {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text("\(Int(pct.rounded()))%").font(.system(size: 14, weight: .semibold)).monospacedDigit().foregroundStyle(Color.hInk)
+                Text(name).font(.system(size: 10)).foregroundStyle(Color.hMut)
             }
         }
     }
@@ -107,7 +146,7 @@ struct AlertCard: View {
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(tint.opacity(0.35), lineWidth: 1))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.fullArea)
         .overlay(alignment: .trailing) {
             if let onDismiss {
                 Button(action: onDismiss) {
@@ -118,7 +157,7 @@ struct AlertCard: View {
                         .background(Color.white.opacity(overDismiss ? 0.12 : 0), in: Circle())
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.fullArea)
                 .padding(.trailing, 9)
                 .onHover { overDismiss = $0 }
                 .help("Dismiss")
@@ -162,7 +201,7 @@ struct AlertList: View {
             if hidden > 0 {
                 HStack(spacing: 6) {
                     Text("\(hidden) dismissed").foregroundStyle(Color.hMut)
-                    Button("Show") { store.restoreDismissed() }.buttonStyle(.plain).foregroundStyle(Color.hSoft)
+                    Button("Show") { store.restoreDismissed() }.buttonStyle(.fullArea).foregroundStyle(Color.hSoft)
                 }
                 .font(.system(size: 11.5))
             }
@@ -175,8 +214,12 @@ struct OverviewView: View {
     @ObservedObject var nav: Nav
 
     private func go(_ page: Int, _ project: String? = nil) {
-        nav.project = project
-        nav.page = page
+        if page == 1, project == nil {
+            nav.explorer.clear()
+            nav.explorer.hours = 24
+            nav.explorer.kind = .fail
+        }
+        nav.open(page, project)
     }
 
     var body: some View {
@@ -228,7 +271,7 @@ struct OverviewView: View {
 
     private func planButton(_ provider: PlanProvider) -> some View {
         Button { go(0) } label: { PlanRing(store: store, provider: provider, size: 118).contentShape(Circle()) }
-            .buttonStyle(.plain)
+            .buttonStyle(.fullArea)
     }
 
     private func liveStack(_ data: ServicesData) -> some View {
@@ -303,7 +346,7 @@ struct OverviewView: View {
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(tint.opacity(0.24), lineWidth: 1))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.fullArea)
         .help(node.url ?? node.detail)
     }
 
@@ -334,7 +377,7 @@ struct OverviewView: View {
             .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.hLine, lineWidth: 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.fullArea)
     }
 
     private func pace(_ p: PaceData) -> some View {
@@ -356,7 +399,7 @@ struct OverviewView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.fullArea)
             .help("Repositories with commits on 5 or more days in 4 weeks")
         }
     }

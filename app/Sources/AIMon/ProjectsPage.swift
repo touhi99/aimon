@@ -138,7 +138,7 @@ struct ProjectsPage: View {
             .housePanel(16, accent: on ? emerald : nil)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.fullArea)
     }
 
     private func strip(_ s: [Bool], tint: Color, height: CGFloat) -> some View {

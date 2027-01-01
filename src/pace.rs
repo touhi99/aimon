@@ -14,7 +14,7 @@ fn monday(d: NaiveDate) -> NaiveDate {
     d - Duration::days(i64::from(d.weekday().num_days_from_monday()))
 }
 
-fn is_prompt(e: &Value) -> bool {
+pub(crate) fn is_prompt(e: &Value) -> bool {
     if e["type"] != "user" || e["isMeta"] == true {
         return false;
     }
