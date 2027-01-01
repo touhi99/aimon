@@ -45,7 +45,7 @@ pub(crate) fn sessions_in(
         .expect("prepare query");
     let mut st_fails = c
         .prepare_cached(
-            "SELECT tool, COALESCE(arg,''), COALESCE(msg,'') FROM tools WHERE sess=? AND err=1 ORDER BY ts DESC LIMIT 30",
+            "SELECT tool, COALESCE(arg,''), COALESCE(msg,'') FROM tools WHERE sess=? AND err=1 ORDER BY ts DESC",
         )
         .expect("prepare query");
     for (sess, proj, t0, t1, tok, calls, src) in rows {

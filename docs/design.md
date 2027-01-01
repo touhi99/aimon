@@ -8,6 +8,7 @@ Reasons behind rules in the code that names alone do not carry.
 - Schema v4 stores the input of each tool call and the reason it failed.
 - Schema v5 adds `calls(session)` and `spent(key, day)` indexes, tracks inbox byte offsets in `files`, and skips schema DDL once the version is current.
 - Schema v6 adds `hw` (one row per minute, kept 90 days) and `hwapp` (per app and minute, kept 8 days).
+- Schema v10 adds `conn` (one row per connection and hour, kept 60 days) and `prompts`, and the full text and end time of each tool call (text kept 30 days). It clears the offsets of the agent logs once, so old commands are read again.
 - One `calls` row holds ts, source, project, model, inp, out, cread, cw5, cw1, kind and `cost_override`.
 
 ## Claude Code logs
@@ -45,7 +46,12 @@ Reasons behind rules in the code that names alone do not carry.
 ## Network
 
 - `nettop` prints `name.pid`. The Claude Code binary is named after its version, for example `2.1.319`.
-- Byte counts are `nettop`'s cumulative counters, diffed between runs. Hosts come from `lsof` and reverse DNS, cached, a few new lookups per run. macOS does not expose domain names without root.
+- Bytes come from a feed: the app runs `AIMon --feed`, which prints each connection's counters when it opens, every second and when it closes, into `aimon watch --feed`. Sampling once per second missed up to a quarter of a fast 100 MB download, because the last bytes and the close fell between two samples.
+- The first batch after a start is the baseline, so connections that were already open do not count their earlier bytes again.
+- The feed and the `nettop` fallback name connections differently, so each starts from its own saved counters. Mixed, every open connection would count again from zero.
+- A connection is linked to a command in this order: the process tree up to a Claude session plus an argument found in the command's text, the same tree plus a command that was still running and names the program, the command's text and time alone (`sure = 0`), and for a process that ended before it could be looked up, the only command running at that moment that names the program. With two candidates it stays unlinked.
+- A command reaches the session log after it starts, so a link is retried for 2 minutes.
+- macOS does not expose domain names without root. A name comes from the web address in the process arguments or command, when there is exactly one, and otherwise from reverse DNS, cached, a few new lookups per run.
 - Hostnames of services the AI tools use are resolved forward every 6 hours, so their IPs get a real name.
 - A recognised host belongs to a well-known provider or CDN. Recognised does not mean safe: a CDN hosts anyone's content.
 
@@ -76,7 +82,7 @@ Reasons behind rules in the code that names alone do not carry.
 - With plan limits off or no Claude plan found, the menu bar shows spend (or tokens) instead of an empty ring.
 - Refreshes do not overlap and core commands run one after another, because each run scans logs and writes the same database.
 - `aimon usage` runs git and Spotlight per project, so it is read at most every five minutes.
-- The menu bar shows the 5-hour session, or the week when the week is the one about to run out.
+- Each plan has two rings around its letter in the menu bar and the popover: the week outside, the 5-hour limit inside. The positions never change, so a ring always measures the same limit. Each ring is green, orange from 60% and red from 85%, with a darker green on a light menu bar, and its ends are flat because round ends hide most of a small gap.
 - `--png` draws the real view in an off-screen window, because SwiftUI's `ImageRenderer` leaves `ScrollView` and `Picker` blank.
 
 ## Command line

@@ -1,1 +1,4 @@
 LM Studio -> a local model server
+Activity page -> Explorer
+Network page -> Explorer
+Logs page -> Service logs in Explorer

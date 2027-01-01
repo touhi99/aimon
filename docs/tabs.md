@@ -1,6 +1,6 @@
 # Menu bar and window
 
-The menu bar popover is the glance: a ring for each plan that is on (Claude plan weekly use, Antigravity weekly use), a row with API spend today, power, memory and free SSD space, the live stack of running apps and services, the three projects agents used most today, and cards for things to act on. A card appears for a stopped LaunchAgent, a plan limit at 85% or more, a security finding, a Mac slowed by heat, full memory, or less than 50 GB free on the SSD. A click on a card opens the window at the page and project that shows it. A plan limit card can be dismissed until that limit resets, and a dependency card until its findings change; a count of dismissed cards with Show brings them back. Stopped services, secrets and malicious packages cannot be dismissed. The Overview page shows the same cards and shares the dismissals, and a dismissed card no longer counts in the sidebar badge.
+The menu bar popover is the glance: two rings for each plan that is on (Claude plan, Antigravity), the outer for weekly use and the inner for the 5-hour limit, a row with API spend today, power, memory and free SSD space, the live stack of running apps and services, the three projects agents used most today, and cards for things to act on. A card appears for a stopped LaunchAgent, a plan limit at 85% or more, a security finding, a Mac slowed by heat, full memory, or less than 50 GB free on the SSD. A click on a card opens the window at the page and project that shows it. A plan limit card can be dismissed until that limit resets, and a dependency card until its findings change; a count of dismissed cards with Show brings them back. Stopped services, secrets and malicious packages cannot be dismissed. The Overview page shows the same cards and shares the dismissals, and a dismissed card no longer counts in the sidebar badge.
 
 The window holds the history and the detail. It is dark, with a sidebar, and shows a Dock icon while open. Each number lives on one page; Overview's figures link to theirs.
 
@@ -8,7 +8,7 @@ The window holds the history and the detail. It is dark, with a sidebar, and sho
 
 ![The Overview page](overview-dark.png)
 
-A ring for each plan that is on, API spend this month, tokens in 7 days and failed tool calls in 24 hours, each a link to its page. Below, a live stack strip showing running local services, apps and model servers, the attention cards and two cards for the last 8 weeks, from `aimon pace`:
+Two rings for each plan that is on (week outside, 5-hour limit inside), API spend this month, tokens in 7 days and failed tool calls in 24 hours, each a link to its page. Below, a live stack strip showing running local services, apps and model servers, the attention cards and two cards for the last 8 weeks, from `aimon pace`:
 
 - Agent works alone: the 90th percentile of run length, the time from a prompt to the agent's last reply before the next prompt, read from Claude Code and Antigravity session logs.
 - Projects kept alive: repositories with commits on 5 or more days in the last 28.
@@ -17,7 +17,7 @@ A ring for each plan that is on, API spend this month, tokens in 7 days and fail
 
 ![The Live Apps page](apps-dark.png)
 
-A live topology map and card grid of every local dev app, LaunchAgent service, listening dev server and local model server, updated every 5 seconds while the window or popover is open via `aimon services`. A program that listens on several ports gets one card per port that names itself in `/api/manifest`; its other ports share one card, named after its LaunchAgent. Cards carry loopback HTTP health latencies, dependency lines between apps, services and models, and one-click actions to open URLs, focus apps or jump to logs. A port counts as healthy when it answers with status 200 to 399, or with 407: a proxy that asks for a password is running.
+A live topology map and card grid of every local dev app, LaunchAgent service, listening dev server and local model server, updated every 5 seconds while the window or popover is open via `aimon services`. A program that listens on several ports gets one card per port that names itself in `/api/manifest`; its other ports share one card, named after its LaunchAgent. Cards carry loopback HTTP health latencies, dependency lines between apps, services and models, and one-click actions to open URLs, focus apps or jump to the log in Explorer. A port counts as healthy when it answers with status 200 to 399, or with 407: a proxy that asks for a password is running.
 
 Local model servers come from the `model_servers` map in aimon's own `config.json`, a name and a port each: `{"model_servers": {"oMLX": 8010}}`. Each is asked for its models at `/v1/models`. Without the map, none are shown.
 
@@ -47,17 +47,25 @@ Data sources:
 
 Claude plan limits and Antigravity usage side by side, API spend per day with earlier months, tokens per day over 14 days, 90 days or a year, the 7-day split by model, and tokens and estimated API cost per project for 7 days: the top 6, then the rest on request. A click on a project shows its tokens per day. Local models are counted as tokens.
 
-## Activity
+## Explorer
 
-Claude Code and Antigravity activity from their session logs: failed tool calls per day for 7 days, 90 days or a year, split into command exits, blocked calls and tool errors; the tool mix of the last 24 hours; and the sessions of the selected day. A click on a day selects it and lists its sessions, loaded on demand for days older than a week; a click on a session shows its model, tools and failures with the command or file involved.
+One timeline of connections, tool calls, model calls, prompts and service logs, for 1 hour, 24 hours, 7 days or 30 days. A drag on the chart narrows the time. The search field looks in full commands, prompts, addresses, failures and log lines. A click on a row opens it in the panel on the right, which stays in place while the list scrolls.
 
-## Network
+- Everything: each program as a band, sized by the bytes it received (blue) and sent (white), with its destinations. A click lists every address with port, bytes and times, and the program's connections below the chart. Programs without a recorded size come last, and agent runs in temporary folders count as one program. The agent sessions of the time follow; a click opens a session as steps with bars for when each ran and for how long.
+- A connection shows its address, bytes, and the command and prompt that started it. A link found by the command's text and time, instead of the process tree, says so.
+- A tool call shows the full command, the full web addresses in it, the connections it opened, and its result, read from the session log while that exists.
+- Failed: failed tool calls and log errors, grouped by cause.
+- Service logs: see below.
 
-Outbound traffic per process in 24 hours, 90 days or a year, as bars for bytes sent and received. Raw samples are dropped after 8 days; a per-process daily total in the `netday` table is kept for the longer ranges, and open connections show only on 24 hours. AI-related processes are marked, and processes with unrecognised hosts are orange. A click shows open connections and hosts. Hosts are resolved by reverse DNS, so entries are IP-level.
+Bytes per address exist from the first run of this version on. Older days have totals per program, and the addresses seen without a size. The daily totals recorded before 1 January 2027 can be too high.
 
-## Logs
+An address without a name shows its IP and the company that owns the range when it is known. The name comes from the web address in the program's own command, from reverse DNS, or from a program that reports it. Full web addresses are visible only for commands; the content of an encrypted connection is not read.
 
-Every LaunchAgent in `~/Library/LaunchAgents` that writes a log, as a tile: running, on a schedule or by hand, or stopped or failed, with its errors in the last 24 hours (consecutive error lines count once) and when it last wrote. A click shows the last 300 lines with a time for each, lines older than 24 hours dimmed, error lines marked, an errors-only switch and a button that opens the file in Console. The menu bar card for a stopped service opens its log.
+`aimon explore`, `aimon session ID` and `aimon event ID` print the same as JSON.
+
+### Service logs
+
+Every LaunchAgent in `~/Library/LaunchAgents` that writes a log, as a tile: running, on a schedule or by hand, or stopped or failed, with its errors in the last 24 hours (consecutive error lines count once) and when it last wrote. A click shows the last 300 lines with a time for each, lines older than 24 hours dimmed, error lines marked, an errors-only switch and a button that opens the file in Console. The menu bar card for a stopped service opens its log here.
 
 Services write stdout and stderr to `~/Library/Logs/dev/<label>.log`, set in each project's install script. Apps print to stdout and stderr and need no logging setup of their own. On each refresh aimon copies a log over 5 MB to `<file>.1` and empties the original in place, so a running service keeps writing to the same file. aimon's own failed commands land in `dev.aimon.app.log`.
 

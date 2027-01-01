@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         updateBar()
         store.start()
         store.startScanner()
+        store.startWatching()
         store.startHardware(recording: true)
         startTimeTracking()
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -66,10 +67,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         var gauges: [BarGauge] = []
         var tips: [String] = []
         func add(_ mark: String, _ name: String, _ session: Double?, _ weekly: Double?) {
-            guard let tightest = [session, weekly].compactMap(\.self).max() else { return }
-            let useWeek = (weekly ?? 0) >= 85 && (weekly ?? 0) > (session ?? 0)
-            gauges.append(BarGauge(mark: mark, used: useWeek ? weekly ?? tightest : session ?? tightest))
-            let parts = [session.map { "\(Int($0.rounded()))% of 5-hour limit" }, weekly.map { "\(Int($0.rounded()))% of week" }]
+            guard session != nil || weekly != nil else { return }
+            gauges.append(BarGauge(mark: mark, week: weekly, session: session))
+            let parts = [weekly.map { "\(Int($0.rounded()))% of week (outer ring)" }, session.map { "\(Int($0.rounded()))% of 5-hour limit (inner ring)" }]
             tips.append("\(name) used: " + parts.compactMap(\.self).joined(separator: ", "))
         }
         if s.claudePlanOn { add("C", "Claude plan", s.limits.session?.pct, s.limits.weekly?.pct) }
@@ -87,7 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         } else {
             "AI Monitor"
         }
-        let key = gauges.map { "\($0.mark)\(Int($0.used.rounded()))" }.joined(separator: ",") + ":\(label):\(stoppedKey)"
+        let key = gauges.map(\.key).joined(separator: ",") + ":\(label):\(stoppedKey)"
         if key != lastBarKey {
             lastBarKey = key
             b.image = gauges.isEmpty ? nil : BarGauge.image(gauges)
@@ -113,8 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
     func openWindow(_ page: Int, project: String? = nil) {
         popover.performClose(nil)
-        nav.project = project
-        nav.page = page
+        nav.open(page, project)
         if window == nil {
             let w = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 1160, height: 800),
@@ -176,45 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 }
 
-struct BarGauge {
-    let mark: String
-    let used: Double
-
-    static func image(_ gauges: [BarGauge]) -> NSImage {
-        let side: CGFloat = 18, gap: CGFloat = 5
-        let width = CGFloat(gauges.count) * (side + gap) - gap
-        return NSImage(size: NSSize(width: width, height: side), flipped: false) { _ in
-            for (i, gauge) in gauges.enumerated() {
-                gauge.draw(in: NSRect(x: CGFloat(i) * (side + gap), y: 0, width: side, height: side))
-            }
-            return true
-        }
-    }
-
-    private func draw(in rect: NSRect) {
-        let color: NSColor = used >= 85 ? .systemRed : used >= 60 ? .systemOrange : .labelColor
-        let ring = rect.insetBy(dx: 1.5, dy: 1.5)
-        let track = NSBezierPath(ovalIn: ring)
-        track.lineWidth = 2
-        NSColor.labelColor.withAlphaComponent(0.25).setStroke()
-        track.stroke()
-        if used > 0 {
-            let arc = NSBezierPath()
-            arc.appendArc(withCenter: NSPoint(x: ring.midX, y: ring.midY), radius: ring.width / 2,
-                          startAngle: 90, endAngle: 90 - 360 * min(max(used, 3), 100) / 100, clockwise: true)
-            arc.lineWidth = 2
-            arc.lineCapStyle = .round
-            color.setStroke()
-            arc.stroke()
-        }
-        let letter = NSAttributedString(string: mark, attributes: [
-            .font: NSFont.systemFont(ofSize: 9, weight: .bold), .foregroundColor: NSColor.labelColor
-        ])
-        let size = letter.size()
-        letter.draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2))
-    }
-}
-
+signal(SIGPIPE, SIG_IGN)
 let app = NSApplication.shared
 MainActor.assumeIsolated {
     if let out = ProcessInfo.processInfo.environment["AIMON_ICON"] {
@@ -225,13 +186,22 @@ MainActor.assumeIsolated {
         }
         exit(0)
     }
+    if CommandLine.arguments.contains("--feed") {
+        let feed = ConnectionFeed { text in try? FileHandle.standardOutput.write(contentsOf: Data(text.utf8)) }
+        guard feed.start() else { exit(1) }
+        withExtendedLifetime(feed) { dispatchMain() }
+    }
     if let i = CommandLine.arguments.firstIndex(of: "--png"), i + 1 < CommandLine.arguments.count {
         let out = CommandLine.arguments[i + 1]
         let store = Store()
+        let nav = Nav()
         store.isUIVisible = true
         store.start()
         store.startHardware(recording: false)
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+            let wanted = ProcessInfo.processInfo.environment["AIMON_EXPLORE"] ?? ""
+            if wanted.hasPrefix("service:") { nav.service = String(wanted.dropFirst(8)) }
+            Task { await nav.explorer.preset(wanted, store) }
             let name = ProcessInfo.processInfo.environment["AIMON_OPEN"]
             if let name, let open = store.projects?.projects.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
                 store.loadCommits(open.path)
@@ -242,7 +212,7 @@ MainActor.assumeIsolated {
             let wide = env["AIMON_WINDOW"] != nil
             let size = NSSize(width: wide ? 1160 : 376, height: wide ? 860 : 900)
             for (name, scheme) in [("dark", NSAppearance.Name.darkAqua)] {
-                let root = wide ? AnyView(AppWindowView(store: store, nav: Nav())) : AnyView(MenuView(store: store) { _, _ in })
+                let root = wide ? AnyView(AppWindowView(store: store, nav: nav)) : AnyView(MenuView(store: store) { _, _ in })
                 let host = NSHostingView(rootView: root)
                 let win = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
                 win.appearance = NSAppearance(named: scheme)

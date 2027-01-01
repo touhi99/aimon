@@ -18,6 +18,12 @@ if command -v swift >/dev/null && [ "$(uname)" = Darwin ]; then
   (cd app && swift build --quiet)
 fi
 
+step "button click areas"
+if git grep --untracked -nE 'buttonStyle\(\.plain\)|PlainButtonStyle' -- '*.swift'; then
+  echo "use .buttonStyle(.fullArea): a plain button ignores clicks on its empty space" >&2
+  exit 1
+fi
+
 step "shell syntax"
 bash -n scripts/check
 for f in build.sh install.sh uninstall.sh; do zsh -n "$f"; done

@@ -1,10 +1,19 @@
 import SwiftUI
 
+@MainActor
 final class Nav: ObservableObject {
+    let explorer = Explorer()
     @Published var page = Int(ProcessInfo.processInfo.environment["AIMON_TAB"] ?? "") ?? 6
     @Published var tile = HardwareTile(rawValue: ProcessInfo.processInfo.environment["AIMON_TILE"] ?? "") ?? .heat
+    @Published var service: String?
     @Published var project = ProcessInfo.processInfo.environment["AIMON_OPEN"] {
         didSet { if let chosen = project.flatMap(HardwareTile.init(rawValue:)) { tile = chosen } }
+    }
+
+    func open(_ page: Int, _ item: String? = nil) {
+        service = page == 1 ? item : nil
+        project = page == 1 ? nil : item
+        self.page = page
     }
 }
 
@@ -21,13 +30,11 @@ struct AppWindowView: View {
 
     private let entries = [
         PageEntry(id: 6, label: "Overview", subtitle: "Health, usage, and active workspace pulse", icon: "square.grid.2x2.fill"),
+        PageEntry(id: 1, label: "Explorer", subtitle: "Every connection, command, model call and service log", icon: "waveform.path.ecg"),
         PageEntry(id: 7, label: "Live Apps", subtitle: "Running services, desktop apps, ports, and local models", icon: "circle.hexagongrid.fill"),
         PageEntry(id: 8, label: "Hardware", subtitle: "Heat, GPU, CPU, memory, SSD and battery, and the apps behind them", icon: "cpu.fill"),
         PageEntry(id: 3, label: "Projects", subtitle: "Repositories, commits, ports, and app time", icon: "folder.fill"),
         PageEntry(id: 0, label: "Spend", subtitle: "Plan limits, API spend, and token trends", icon: "chart.bar.fill"),
-        PageEntry(id: 1, label: "Activity", subtitle: "Agent sessions, tool calls, and failure breakdown", icon: "waveform.path.ecg"),
-        PageEntry(id: 2, label: "Network", subtitle: "Outbound traffic and open connections by process", icon: "network"),
-        PageEntry(id: 5, label: "Logs", subtitle: "LaunchAgent output, errors, and restarts", icon: "doc.text.magnifyingglass"),
     ]
 
     private var currentEntry: PageEntry {
@@ -44,25 +51,33 @@ struct AppWindowView: View {
             ZStack(alignment: .topLeading) {
                 Color.hBg
                 Glow(color: hasDown ? .hRose : emerald, secondary: .hSky)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
+                if nav.page == 1 {
+                    VStack(alignment: .leading, spacing: 16) {
                         pageHeader
-                        switch nav.page {
-                        case 0: SpendPage(store: store)
-                        case 1: ActivityPage(store: store)
-                        case 2: NetworkPage(store: store)
-                        case 3: ProjectsPage(store: store, nav: nav)
-                        case 5: LogsPage(store: store, nav: nav)
-                        case 7: AppsPage(store: store, nav: nav)
-                        case 8: HardwarePage(store: store, nav: nav)
-                        default: OverviewView(store: store, nav: nav)
-                        }
+                        ExplorerPage(store: store, nav: nav, x: nav.explorer)
                     }
                     .padding(.horizontal, 30)
                     .padding(.top, 26)
-                    .padding(.bottom, 40)
-                    .frame(maxWidth: 1080, alignment: .leading)
+                    .frame(maxWidth: 1600, maxHeight: .infinity, alignment: .topLeading)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 22) {
+                            pageHeader
+                            switch nav.page {
+                            case 0: SpendPage(store: store)
+                            case 3: ProjectsPage(store: store, nav: nav)
+                            case 7: AppsPage(store: store, nav: nav)
+                            case 8: HardwarePage(store: store, nav: nav)
+                            default: OverviewView(store: store, nav: nav)
+                            }
+                        }
+                        .padding(.horizontal, 30)
+                        .padding(.top, 26)
+                        .padding(.bottom, 40)
+                        .frame(maxWidth: 1080, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -105,7 +120,7 @@ struct AppWindowView: View {
                     .background(Color.white.opacity(0.05), in: Capsule())
                     .overlay(Capsule().strokeBorder(Color.hLine, lineWidth: 1))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.fullArea)
             }
         }
     }
@@ -159,7 +174,7 @@ struct AppWindowView: View {
                     )
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.fullArea)
             }
 
             Spacer()
@@ -167,10 +182,11 @@ struct AppWindowView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Divider().overlay(Color.hLine)
                 HStack(spacing: 8) {
-                    StatusDot(color: store.isRefreshing ? .hSky : emerald, size: 6, glowing: store.isRefreshing)
-                    Text(store.isRefreshing ? "Updating…" : "Auto-sync on")
+                    StatusDot(color: store.staleNote != nil ? .hRose : store.isRefreshing ? .hSky : emerald, size: 6, glowing: store.isRefreshing)
+                    Text(store.staleNote ?? (store.isRefreshing ? "Updating…" : "Auto-sync on"))
                         .font(.system(size: 11.5))
-                        .foregroundStyle(Color.hMut)
+                        .foregroundStyle(store.staleNote == nil ? Color.hMut : Color.hRose)
+                        .help(store.error ?? "")
                     Spacer()
                     Button {
                         store.refreshServices()
@@ -182,7 +198,7 @@ struct AppWindowView: View {
                             .frame(width: 26, height: 26)
                             .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.fullArea)
                     .help("Refresh now")
                 }
                 .padding(.horizontal, 6)
@@ -206,7 +222,7 @@ struct AppWindowView: View {
             }
         } else if id == 8, store.hardware?.fanOn == true {
             badgePill("Fan on", tint: .hOrange)
-        } else if id == 5, let logs = store.logs {
+        } else if id == 1, let logs = store.logs {
             let failing = logs.services.filter(\.failing).count
             if failing > 0 {
                 badgePill("\(failing)", tint: .hRose)

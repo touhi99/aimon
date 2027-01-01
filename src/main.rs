@@ -1,10 +1,13 @@
 mod bundle;
+mod conns;
 mod db;
+mod explore;
 mod hardware;
 mod history;
 mod limits;
 mod local;
 mod logs;
+mod mask;
 mod net;
 mod outside;
 mod pace;
@@ -45,7 +48,7 @@ fn exit_quietly_on_closed_stdout() {
     }));
 }
 
-const USAGE: &str = "usage: aimon [today | by-project N | by-model N | month [N] | tokens [DAYS] | local [DAYS] | hardware [HOURS | FROM TO] | fails N | sessions DAY_TS | netdays N | commits PATH | logs | services | snapshot | bundle [--usage] [--full] | trace | net | outside [DAYS] | scan | log ...]\n       aimon usage | pace | projects | security | use <target> | config <claude_limits|agy_limits> <on|off> | config workspace <folder> | config scanner <executable|off> [hour]";
+const USAGE: &str = "usage: aimon [today | by-project N | by-model N | month [N] | tokens [DAYS] | local [DAYS] | hardware [HOURS | FROM TO] | explore [FROM TO] [--kind K] [--who P] [--reason R] [--search TEXT | --search -] | session ID | event ID [--result] | commits PATH | logs | services | snapshot | bundle [--usage] [--full] | trace | net | watch | outside [DAYS] | scan | log ...]\n       aimon usage | pace | projects | security | use <target> | config <claude_limits|agy_limits> <on|off> | config workspace <folder> | config scanner <executable|off> [hour]";
 
 fn main() {
     exit_quietly_on_closed_stdout();
@@ -54,6 +57,14 @@ fn main() {
     let a: Vec<String> = raw.into_iter().filter(|x| x != "--no-scan").collect();
     if a.get(1).map(String::as_str) == Some("config") {
         config_cmd(&a);
+        return;
+    }
+    if a.get(1).map(String::as_str) == Some("watch") {
+        if a.iter().any(|x| x == "--feed") {
+            net::watch_feed(&open_db());
+        } else {
+            net::watch(&open_db());
+        }
         return;
     }
     if a.get(1).map(String::as_str) == Some("projects") {
@@ -112,9 +123,9 @@ fn main() {
                 | "bundle"
                 | "trace"
                 | "net"
-                | "fails"
-                | "sessions"
-                | "netdays"
+                | "explore"
+                | "session"
+                | "event"
                 | "outside"
                 | "tokens"
                 | "month"
@@ -146,18 +157,21 @@ fn main() {
         ),
         Some("trace") => trace_report(&c),
         Some("net") => net_report(&c),
-        Some("fails") => history::fails(&c, days.max(7)),
-        Some("sessions") => history::sessions(
+        Some("explore") => explore::report(&c, &a),
+        Some("session") => explore::session(&c, a.get(2).map_or("", String::as_str)),
+        Some("event") => explore::event(
             &c,
-            a.get(2)
-                .and_then(|s| s.parse().ok())
-                .unwrap_or_else(|| day_start(0)),
+            a.get(2).map_or("", String::as_str),
+            if a.iter().any(|x| x == "--result") {
+                explore::Output::Shown
+            } else {
+                explore::Output::LeftOut
+            },
         ),
         Some("outside") => {
             outside::read_reports(&c);
             outside::report(&c, days);
         }
-        Some("netdays") => history::net_days(&c, days.max(1)),
         Some("tokens") => tokens::report(&c, a.get(2).and_then(|s| s.parse().ok()).unwrap_or(14)),
         Some("month") => month_report(&c, a.get(2).and_then(|s| s.parse().ok()).unwrap_or(0)),
         _ => eprintln!("{USAGE}"),

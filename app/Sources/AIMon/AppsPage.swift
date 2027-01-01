@@ -153,7 +153,7 @@ struct AppsPage: View {
                         .frame(height: 28)
                         .background(on ? Color.white.opacity(0.11) : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.fullArea)
                 }
             }
             .padding(3)
@@ -173,7 +173,7 @@ struct AppsPage: View {
                             .frame(height: 26)
                             .background(on ? Color.white.opacity(0.09) : Color.clear, in: Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.fullArea)
                 }
             }
 
@@ -312,7 +312,7 @@ struct AppsPage: View {
             .opacity(dimmed ? 0.35 : 1)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.fullArea)
         .onHover { over in
             hoveredId = over ? node.id : (hoveredId == node.id ? nil : hoveredId)
         }
@@ -464,7 +464,7 @@ struct AppsPage: View {
             .housePanel(16, accent: on ? accent : nil)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.fullArea)
     }
 
     @ViewBuilder
@@ -476,8 +476,9 @@ struct AppsPage: View {
                 Image(systemName: "arrow.up.right.square")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Color.hSoft)
+                    .frame(width: 26, height: 23)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.fullArea)
             .help("Open \(urlStr)")
         } else if let appPath = node.app_path, FileManager.default.fileExists(atPath: appPath) {
             Button {
@@ -486,8 +487,9 @@ struct AppsPage: View {
                 Image(systemName: "arrow.up.forward.app")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Color.hSky)
+                    .frame(width: 26, height: 23)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.fullArea)
             .help("Open \(node.name)")
         }
     }
@@ -536,8 +538,7 @@ struct AppsPage: View {
                 }
                 if let label = node.label {
                     ActionChip(label: "View Logs", icon: "doc.text.magnifyingglass", tint: .hAmber) {
-                        nav.project = label
-                        nav.page = 5
+                        nav.open(1, label)
                     }
                 }
                 Spacer()
@@ -572,7 +573,7 @@ struct AppsPage: View {
                                 Button { selectedId = u.id } label: {
                                     Pill(text: u.name, tint: statusColor(u.status))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.fullArea)
                             }
                         }
                     }
@@ -585,7 +586,7 @@ struct AppsPage: View {
                                 Button { selectedId = d.id } label: {
                                     Pill(text: d.name, tint: statusColor(d.status))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.fullArea)
                             }
                         }
                     }

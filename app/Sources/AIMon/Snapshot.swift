@@ -31,6 +31,7 @@ struct Snapshot: Codable {
     struct API: Codable {
         struct App: Codable, Identifiable { var name: String; var cost: Double; var tokens: Int; var id: String { name } }
         var today: Double, week: Double, month: Double
+        var unpriced: Int?
         var daily: [Double]
         var by_app: [App]
     }
@@ -87,17 +88,6 @@ struct ServicesData: Codable, Equatable {
     var summary: ServiceSummary
 }
 
-struct TraceDays: Codable { var daily: [TraceDay] }
-struct DaySessions: Codable { var sessions: [TraceSession] }
-struct NetDay: Codable, Identifiable {
-    var day: Int; var `in`: Int; var out: Int
-    var id: Int { day }
-}
-struct NetRangeProc: Codable, Identifiable {
-    var name: String; var `in`: Int; var out: Int; var ai: Bool
-    var id: String { name }
-}
-struct NetHistory: Codable { var first: String?; var daily: [NetDay]; var procs: [NetRangeProc] }
 struct CommitYear: Codable { var days: [String]; var counts: [Int] }
 
 struct LogService: Codable, Identifiable {
@@ -127,10 +117,9 @@ struct MonthView: Codable {
 }
 
 struct TraceTool: Codable, Identifiable { var name: String; var n: Int; var err: Int; var id: String { name } }
-struct TraceFail: Codable, Identifiable {
+struct TraceFail: Codable {
     var tool: String; var arg: String; var msg: String; var kind: String
     var ts: Int?; var project: String?
-    var id: String { "\(tool)\(arg)\(msg)\(ts ?? 0)" }
 }
 struct TraceSession: Codable, Identifiable {
     var fails: [TraceFail]
@@ -285,11 +274,6 @@ final class Store: ObservableObject {
     @Published var month: MonthView?
     @Published var tokenDays = 14
     @Published var tokenHistory: [Int]?
-    @Published var failDays = 7
-    @Published var failHistory: [TraceDay]?
-    @Published var daySessions: [Int: [TraceSession]] = [:]
-    @Published var netDays = 1
-    @Published var netHistory: NetHistory?
     @Published var commitYears: [String: CommitYear] = [:]
     @Published var logs: LogData?
     @Published var trace: TraceData?
@@ -305,6 +289,7 @@ final class Store: ObservableObject {
     @Published var fanRun: HardwareHistory.FanRun?
     @Published var fanRunHistory: HardwareHistory?
     @Published var lastRefresh: Date?
+    @Published var failedLoads: Set<String> = []
     @Published var isRefreshing = false
     @Published var dismissed = UserDefaults.standard.dictionary(forKey: "dismissed") as? [String: Double] ?? [:]
 
@@ -324,6 +309,7 @@ final class Store: ObservableObject {
     }
 
     private let sampler = HardwareSampler()
+    private var connectionFeed: ConnectionFeed?
     private var recentHardware: [HardwareReading] = []
     private var timer: Timer?
     private var liveTimer: Timer?
@@ -398,6 +384,27 @@ final class Store: ObservableObject {
         fanRunHistory = nil
         guard let run else { return }
         fetch(["hardware", "\(run.start - 180)", "\(run.stop)"], HardwareHistory.self) { if self.fanRun?.id == run.id { self.fanRunHistory = $0 } }
+    }
+
+    func startWatching() {
+        let watcher = Process()
+        watcher.executableURL = URL(fileURLWithPath: binary)
+        watcher.arguments = ["watch"]
+        let pipe = Pipe()
+        let input = pipe.fileHandleForWriting
+        let feed = ConnectionFeed { text in try? input.write(contentsOf: Data(text.utf8)) }
+        if feed.start() {
+            watcher.arguments = ["watch", "--feed"]
+            watcher.standardInput = pipe
+            connectionFeed = feed
+        }
+        watcher.terminationHandler = { _ in
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(10))
+                self.startWatching()
+            }
+        }
+        try? watcher.run()
     }
 
     func startScanner() {
@@ -476,50 +483,32 @@ final class Store: ObservableObject {
     func setMonth(_ back: Int) {
         monthBack = max(0, back)
         if monthBack == 0 { month = nil; return }
-        let bin = binary, n = monthBack
-        Task.detached {
-            if let data = Store.run(bin, ["month", "\(n)", "--no-scan"]),
-               let m = try? JSONDecoder().decode(MonthView.self, from: data) {
-                await MainActor.run { if self.monthBack == n { self.month = m } }
-            }
-        }
+        let n = monthBack
+        fetch(["month", "\(n)", "--no-scan"], MonthView.self) { if self.monthBack == n { self.month = $0 } }
     }
 
     func setTokenDays(_ n: Int) {
         tokenDays = n
-        if n == 14 { tokenHistory = nil; return }
-        let bin = binary
-        Task.detached {
-            guard let data = Store.run(bin, ["tokens", "\(n)", "--no-scan"]),
-                  let h = try? JSONDecoder().decode(TokenHistory.self, from: data) else { return }
-            await MainActor.run { if self.tokenDays == n { self.tokenHistory = h.daily } }
-        }
+        tokenHistory = nil
+        if n == 14 { return }
+        fetch(["tokens", "\(n)", "--no-scan"], TokenHistory.self) { if self.tokenDays == n { self.tokenHistory = $0.daily } }
     }
 
     private func fetch<T: Decodable & Sendable>(_ args: [String], _ type: T.Type, _ apply: @escaping @MainActor (T) -> Void) {
-        let bin = binary
+        let bin = binary, key = args[0]
+        failedLoads.remove(key)
         Task.detached {
-            guard let data = Store.run(bin, args), let v = try? JSONDecoder().decode(T.self, from: data) else { return }
+            guard let data = Store.run(bin, args), let v = try? JSONDecoder().decode(T.self, from: data) else {
+                await MainActor.run { _ = self.failedLoads.insert(key) }
+                return
+            }
             await MainActor.run { apply(v) }
         }
     }
 
-    func setFailDays(_ n: Int) {
-        failDays = n
-        if n == 7 { failHistory = nil; return }
-        fetch(["fails", "\(n)", "--no-scan"], TraceDays.self) { if self.failDays == n { self.failHistory = $0.daily } }
-    }
-
-    func loadSessions(_ day: Int) {
-        guard daySessions[day] == nil else { return }
-        if daySessions.count > 24 { daySessions.removeAll() }
-        fetch(["sessions", "\(day)", "--no-scan"], DaySessions.self) { self.daySessions[day] = $0.sessions }
-    }
-
-    func setNetDays(_ n: Int) {
-        netDays = n
-        if n == 1 { netHistory = nil; return }
-        fetch(["netdays", "\(n)", "--no-scan"], NetHistory.self) { if self.netDays == n { self.netHistory = $0 } }
+    func query(_ args: [String], typed: String? = nil) async -> Data? {
+        let bin = binary
+        return await Task.detached { Store.run(bin, args, typed: typed) }.value
     }
 
     func loadCommits(_ path: String) {
@@ -552,7 +541,7 @@ final class Store: ObservableObject {
         }
     }
 
-    nonisolated private static func run(_ bin: String, _ args: [String], timeout: TimeInterval = 25) -> Data? {
+    nonisolated private static func run(_ bin: String, _ args: [String], typed: String? = nil, timeout: TimeInterval = 25) -> Data? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: bin)
         p.arguments = args
@@ -560,7 +549,13 @@ final class Store: ObservableObject {
         let err = Pipe()
         p.standardOutput = out
         p.standardError = err
+        let input = typed.map { _ in Pipe() }
+        if let input { p.standardInput = input }
         guard (try? p.run()) != nil else { return nil }
+        if let input, let typed {
+            try? input.fileHandleForWriting.write(contentsOf: Data(typed.utf8))
+            try? input.fileHandleForWriting.close()
+        }
 
         let group = DispatchGroup()
         var outData = Data()
@@ -586,13 +581,20 @@ final class Store: ObservableObject {
 
         if p.terminationStatus != 0 {
             let stamp = ISO8601DateFormatter().string(from: Date())
-            FileHandle.standardError.write(Data("\(stamp) aimon \(args.joined(separator: " ")) exited \(p.terminationStatus)\n".utf8) + errData)
+            FileHandle.standardError.write(Data("\(stamp) aimon \(args.first ?? "") exited \(p.terminationStatus)\n".utf8) + errData)
             return nil
         }
         return outData
     }
 
+    var staleNote: String? {
+        guard error != nil else { return nil }
+        guard let lastRefresh else { return "Update failed" }
+        return "Update failed, showing \(lastRefresh.formatted(date: .omitted, time: .shortened))"
+    }
+
     private var refreshing = false
+    private var refreshAgain = false
     private var servicesRefreshing = false
 
     func refreshServices() {
@@ -613,7 +615,10 @@ final class Store: ObservableObject {
     }
 
     func refresh(forceFull: Bool = true) {
-        guard !refreshing else { return }
+        guard !refreshing else {
+            if forceFull { refreshAgain = true }
+            return
+        }
         refreshing = true
         isRefreshing = true
         let bin = binary
@@ -628,7 +633,10 @@ final class Store: ObservableObject {
                 Task { @MainActor in
                     self.refreshing = false
                     self.isRefreshing = false
-                    self.lastRefresh = Date()
+                    if self.refreshAgain {
+                        self.refreshAgain = false
+                        self.refresh(forceFull: true)
+                    }
                 }
             }
             do {
@@ -637,6 +645,7 @@ final class Store: ObservableObject {
                 await MainActor.run {
                     self.snap = b.snapshot
                     self.error = nil
+                    self.lastRefresh = Date()
                     if let p = b.projects { self.projects = p }
                     if let u = b.usage {
                         self.usage = u

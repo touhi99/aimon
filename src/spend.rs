@@ -155,12 +155,27 @@ pub(crate) fn h(n: i64) -> String {
 }
 
 pub(crate) fn day_start(days_back: i64) -> i64 {
-    let d: NaiveDate = Local::now().date_naive() - Duration::days(days_back);
+    midnight(Local::now().date_naive() - Duration::days(days_back))
+}
+
+fn midnight(d: NaiveDate) -> i64 {
     Local
         .from_local_datetime(&d.and_hms_opt(0, 0, 0).expect("midnight is a valid time"))
         .earliest()
         .expect("local midnight exists")
         .timestamp()
+}
+
+pub(crate) fn date_of(ts: i64) -> NaiveDate {
+    Local
+        .timestamp_opt(ts, 0)
+        .earliest()
+        .expect("a stored time is a valid date")
+        .date_naive()
+}
+
+pub(crate) fn days_between(from: NaiveDate, to: NaiveDate) -> usize {
+    usize::try_from((to - from).num_days()).unwrap_or(0)
 }
 
 pub(crate) fn cost_of(
@@ -201,14 +216,7 @@ pub(crate) fn month_report(c: &Connection, back: i64) {
         NaiveDate::from_ymd_opt(first.year(), first.month() + 1, 1)
             .expect("the first of a month is a valid date")
     };
-    let ts_of = |d: NaiveDate| {
-        Local
-            .from_local_datetime(&d.and_hms_opt(0, 0, 0).expect("midnight is a valid time"))
-            .earliest()
-            .expect("local midnight exists")
-            .timestamp()
-    };
-    let (t0, t1) = (ts_of(first), ts_of(next));
+    let (t0, t1) = (midnight(first), midnight(next));
     let ndays =
         usize::try_from((next - first).num_days()).expect("next month starts after this one");
     let mut daily = vec![0f64; ndays];
@@ -235,9 +243,7 @@ pub(crate) fn month_report(c: &Connection, back: i64) {
         let cost = over
             .or_else(|| cost_of(&prices, &m, i, o, cr, w5, w1))
             .unwrap_or(0.0);
-        let di = usize::try_from((ts - t0) / 86400)
-            .unwrap_or(0)
-            .min(ndays - 1);
+        let di = days_between(first, date_of(ts)).min(ndays - 1);
         daily[di] += cost;
         total += cost;
         let app = if src == "log" { proj } else { src };
@@ -257,4 +263,22 @@ pub(crate) fn month_report(c: &Connection, back: i64) {
         json!({"label": first.format("%B %Y").to_string(), "first": first.format("%Y-%m-%d").to_string(), "total": total, "daily": daily, "has_prev": has_prev,
         "by_app": av.iter().map(|(k,v)| json!({"name": k, "cost": v.0, "tokens": v.1})).collect::<Vec<_>>()})
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spend_lands_on_its_own_day_when_the_clocks_change() {
+        let first = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        for back in 0..365 {
+            let day = first + Duration::days(back);
+            let start = midnight(day);
+            let end = midnight(date_of(start) + Duration::days(1)) - 1;
+            let expected = usize::try_from(back).unwrap();
+            assert_eq!(days_between(first, date_of(start)), expected);
+            assert_eq!(days_between(first, date_of(end)), expected);
+        }
+    }
 }

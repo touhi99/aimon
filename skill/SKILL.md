@@ -13,6 +13,8 @@ Run commands from any folder. Commands that scan first print `scanned N files, M
 | Question | Command |
 |---|---|
 | What network flows are happening? | `aimon net` |
+| What moved data, where to, and which command started it? | `aimon explore [FROM TO] [--kind tool\|model\|traffic\|fail\|log] [--who PROGRAM] [--search TEXT]` (Unix seconds, default 24 h) |
+| One session step by step; one command or connection in full | `aimon session ID`, `aimon event ID` |
 | Where did programs connect to? | `aimon outside [DAYS]` |
 | Spend today, per project | `aimon today` |
 | Spend per project or model over N days | `aimon by-project N`, `aimon by-model N` |
@@ -38,7 +40,7 @@ Run commands from any folder. Commands that scan first print `scanned N files, M
 Output is `{"procs":[...],"since":<unix ts>}`. Per process:
 
 - `name`: `<binary> · <project folder>`, for example `python3.12 · my-app`.
-- `in`, `out`: TCP bytes received and sent by the process since `since` (from `nettop`), including connections
+- `in`, `out`: TCP bytes received and sent by the process since `since` (from macOS's network statistics), including connections
   that have since closed, so a process with `conns: 0` can still have large totals.
 - `conns` and `detail`: outbound TCP connections right now, with `host`, `ip`, `port`, `up` (connection age), `pid` and
   `waiting` (no answer yet). `hosts` adds the destinations of the last 24 hours.
@@ -50,8 +52,13 @@ Output is `{"procs":[...],"since":<unix ts>}`. Per process:
 It is a snapshot. To explain an entry, name the process, its project, the host, and what that project does (check
 the project's README when unsure).
 
-History: `~/Library/Application Support/aimon/aimon.db`, table `net(ts, proc, din, dout)` holds per-process byte
-deltas per sample, with no hosts. Table `reach` holds the destinations per day and process: `times`, `waiting` (samples in
+For which address got how many bytes, use `aimon explore`: `flows` lists each program's `places`. `aimon event ID` gives the
+full command, its web addresses, the prompt before it (`chain`) and its connections. `--result` adds the command's output: use it only
+when the question is about that output. Passwords and keys in known forms show as `•••`. `sure: false` marks a link made from text
+and time only.
+
+History: `~/Library/Application Support/aimon/aimon.db`, table `conn` holds one row per connection and hour with address,
+bytes, `sess` and `cause` (the tool call id). Table `net(ts, proc, din, dout)` holds per-process bytes per minute, with no hosts. Table `reach` holds the destinations per day and process: `times`, `waiting` (samples in
 which the connection had no answer), `refused`, and `reported` for the ones a program wrote down itself, which carry the
 real host name. Example:
 

@@ -288,8 +288,39 @@ struct ActionChip: View {
             )
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.fullArea)
         .onHover { hover = $0 }
+    }
+}
+
+struct FullAreaButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .opacity(!isEnabled ? 0.5 : configuration.isPressed ? 0.75 : 1)
+    }
+}
+
+extension ButtonStyle where Self == FullAreaButtonStyle {
+    static var fullArea: FullAreaButtonStyle { FullAreaButtonStyle() }
+}
+
+struct LoadNote: View {
+    @ObservedObject var store: Store
+    let key: String
+    let waiting: String
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(store.failedLoads.contains(key) ? "Could not be read." : waiting).foregroundStyle(Color.hMut)
+            if store.failedLoads.contains(key) {
+                Button("Try again", action: retry).buttonStyle(.fullArea).foregroundStyle(Color.hInk)
+            }
+        }
+        .font(.system(size: 13)).padding(.vertical, 8)
     }
 }
 
@@ -305,7 +336,7 @@ struct CloseButton: View {
                 .background(Color.white.opacity(0.07), in: Circle())
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.fullArea)
     }
 }
 

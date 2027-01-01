@@ -1,10 +1,15 @@
+use crate::conns;
 use crate::outside::{self, Contact, Outcome};
 use chrono::Local;
 use rusqlite::{params, Connection};
 use serde_json::Value;
 use std::cmp::Reverse;
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const WRITE_EVERY: Duration = Duration::from_secs(5);
 
 pub(crate) fn proc_name(raw: &str) -> String {
     let base = raw
@@ -96,14 +101,18 @@ struct Conn {
 }
 
 pub(crate) fn is_private(ip: &str) -> bool {
-    ip.starts_with("127.")
-        || ip == "::1"
-        || ip.starts_with("192.168.")
-        || ip.starts_with("10.")
-        || ip.starts_with("169.254.")
-        || ip.starts_with("fe80:")
-        || ip.starts_with("fd")
-        || ip.starts_with("100.")
+    let bare = ip.split('%').next().unwrap_or(ip);
+    match bare.parse::<IpAddr>().map(|a| a.to_canonical()) {
+        Ok(IpAddr::V4(a)) => {
+            let [first, second, ..] = a.octets();
+            a.is_loopback()
+                || a.is_private()
+                || a.is_link_local()
+                || (first == 100 && (64..128).contains(&second))
+        }
+        Ok(IpAddr::V6(a)) => a.is_loopback() || a.is_unique_local() || a.is_unicast_link_local(),
+        Err(_) => false,
+    }
 }
 
 pub(crate) fn pid_label(c: &Connection, pid: &str, base: &str) -> String {
@@ -157,22 +166,305 @@ pub(crate) fn net_report(c: &Connection) {
     println!("{}", net_value(c));
 }
 
+struct Traffic {
+    process: String,
+    connection: String,
+    received: i64,
+    sent: i64,
+}
+
+fn link<'a>(connection: &'a str, process: &str) -> &'a str {
+    connection
+        .strip_prefix(process)
+        .unwrap_or(connection)
+        .trim()
+}
+
+impl Traffic {
+    fn link(&self) -> &str {
+        link(&self.connection, &self.process)
+    }
+}
+
+fn parse_traffic(listing: &str) -> Vec<Traffic> {
+    let mut process = "";
+    let mut out = vec![];
+    for line in listing.lines().skip(1) {
+        let fields: Vec<&str> = line.split(',').collect();
+        let [name, received, sent, ..] = fields[..] else {
+            continue;
+        };
+        if !name.contains("<->") {
+            process = name;
+            continue;
+        }
+        if let (Ok(received), Ok(sent)) = (received.parse(), sent.parse()) {
+            out.push(Traffic {
+                process: process.to_string(),
+                connection: format!("{process} {name}"),
+                received,
+                sent,
+            });
+        }
+    }
+    out
+}
+
+fn listing() -> Vec<Traffic> {
+    std::process::Command::new("nettop")
+        .args(["-n", "-L", "1", "-m", "tcp", "-J", "bytes_in,bytes_out"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map_or_default(|o| parse_traffic(&String::from_utf8_lossy(&o.stdout)))
+}
+
+struct Moved {
+    process: String,
+    received: i64,
+    sent: i64,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+    Feed,
+    Nettop,
+}
+
+impl Source {
+    fn wrote(self, connection: &str) -> bool {
+        let by_feed = connection.contains(" tcp ") || connection.contains(" udp ");
+        by_feed == (self == Self::Feed)
+    }
+}
+
+#[derive(Default)]
+struct Counter {
+    before: HashMap<String, (i64, i64)>,
+    unsaved: HashMap<String, Moved>,
+    causes: conns::Causes,
+}
+
+impl Counter {
+    fn resume(c: &Connection, source: Source) -> Self {
+        let before = c
+            .prepare("SELECT k, bin, bout FROM netprev WHERE k LIKE '%<->%'")
+            .expect("prepare query")
+            .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))
+            .expect("run query")
+            .map(|row| row.expect("decode query row"))
+            .filter(|(k, _): &(String, _)| source.wrote(k))
+            .collect();
+        Self {
+            before,
+            ..Self::default()
+        }
+    }
+
+    fn read(&mut self, c: &Connection, now: i64) {
+        let open = listing();
+        if open.is_empty() {
+            return;
+        }
+        let listed: HashSet<String> = open.iter().map(|t| t.connection.clone()).collect();
+        self.add(c, open, now);
+        self.before.retain(|k, _| listed.contains(k));
+    }
+
+    fn add(&mut self, c: &Connection, open: Vec<Traffic>, now: i64) {
+        let new_outside = open
+            .iter()
+            .any(|t| !self.before.contains_key(&t.connection) && conns::is_outside(t.link()));
+        let family = new_outside.then(conns::Family::read).unwrap_or_default();
+        let baseline = self.before.is_empty();
+        for t in open {
+            let earlier = self
+                .before
+                .get(&t.connection)
+                .filter(|(r, s)| t.received >= *r && t.sent >= *s);
+            let (received, sent) = match earlier {
+                Some((r, s)) => (t.received - r, t.sent - s),
+                None if baseline => (0, 0),
+                None => (t.received, t.sent),
+            };
+            if earlier.is_none() {
+                let pid = t.process.rsplit_once('.').map_or("0", |x| x.1);
+                let label = pid_label(c, pid, &proc_name(&t.process));
+                let seen = conns::Seen {
+                    process: &t.process,
+                    label: &label,
+                    connection: t.link(),
+                    continues: false,
+                    received: 0,
+                    sent: 0,
+                };
+                conns::save(c, &family, &mut self.causes, &seen, now);
+            }
+            if received + sent > 0 {
+                let moved = self
+                    .unsaved
+                    .entry(t.connection.clone())
+                    .or_insert_with(|| Moved {
+                        process: t.process.clone(),
+                        received: 0,
+                        sent: 0,
+                    });
+                moved.received += received;
+                moved.sent += sent;
+            }
+            self.before.insert(t.connection, (t.received, t.sent));
+        }
+    }
+
+    fn write(&mut self, c: &Connection, now: i64) {
+        let tx = rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)
+            .expect("begin transaction");
+        let family = conns::Family::default();
+        let mut by_label: HashMap<String, (i64, i64)> = HashMap::new();
+        for (connection, moved) in self.unsaved.drain() {
+            let pid = moved.process.rsplit_once('.').map_or("0", |x| x.1);
+            let label = pid_label(&tx, pid, &proc_name(&moved.process));
+            let seen = conns::Seen {
+                process: &moved.process,
+                label: &label,
+                connection: link(&connection, &moved.process),
+                continues: true,
+                received: moved.received,
+                sent: moved.sent,
+            };
+            conns::save(&tx, &family, &mut self.causes, &seen, now);
+            let sum = by_label.entry(label).or_default();
+            sum.0 += moved.received;
+            sum.1 += moved.sent;
+        }
+        for (label, (received, sent)) in by_label {
+            let minute = now - now % 60;
+            let added = tx
+                .execute(
+                    "UPDATE net SET din = din + ?3, dout = dout + ?4 WHERE ts = ?1 AND proc = ?2",
+                    params![minute, label, received, sent],
+                )
+                .expect("write to database");
+            if added == 0 {
+                tx.execute(
+                    "INSERT INTO net VALUES(?,?,?,?)",
+                    params![minute, label, received, sent],
+                )
+                .expect("write to database");
+            }
+            tx.execute(
+                "INSERT INTO netday VALUES(date(?, 'unixepoch', 'localtime'), ?, ?, ?)
+                 ON CONFLICT(day, proc) DO UPDATE SET din = din + excluded.din, dout = dout + excluded.dout",
+                params![now, label, received, sent],
+            )
+            .expect("write to database");
+        }
+        tx.execute("DELETE FROM netprev", [])
+            .expect("write to database");
+        for (connection, (received, sent)) in &self.before {
+            tx.execute(
+                "INSERT OR REPLACE INTO netprev VALUES(?,?,?)",
+                params![connection, received, sent],
+            )
+            .expect("write to database");
+        }
+        self.causes.resolve(&tx, now);
+        tx.commit().expect("commit transaction");
+    }
+}
+
+fn watching() -> PathBuf {
+    crate::db::data_dir().join("watching")
+}
+
+fn is_watched() -> bool {
+    std::fs::metadata(watching())
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age < 3 * WRITE_EVERY)
+}
+
+pub(crate) fn watch(c: &Connection) {
+    let parent = std::os::unix::process::parent_id();
+    let mut counter = Counter::resume(c, Source::Nettop);
+    let mut written: Option<Instant> = None;
+    while std::os::unix::process::parent_id() == parent {
+        let now = Local::now().timestamp();
+        counter.read(c, now);
+        if written.is_none_or(|at| at.elapsed() >= WRITE_EVERY) {
+            counter.write(c, now);
+            std::fs::write(watching(), "").ok();
+            written = Some(Instant::now());
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    counter.write(c, Local::now().timestamp());
+}
+
+fn fed(line: &str) -> Option<(bool, Traffic)> {
+    let fields: Vec<&str> = line.split('\t').collect();
+    let [state, process, link, received, sent] = fields[..] else {
+        return None;
+    };
+    Some((
+        state == "end",
+        Traffic {
+            process: process.to_string(),
+            connection: format!("{process} {link}"),
+            received: received.parse().ok()?,
+            sent: sent.parse().ok()?,
+        },
+    ))
+}
+
+pub(crate) fn watch_feed(c: &Connection) {
+    let mut counter = Counter::resume(c, Source::Feed);
+    let mut written: Option<Instant> = None;
+    let mut open = vec![];
+    let mut ended = vec![];
+    let mut first = true;
+    for line in std::io::stdin().lines().map_while(Result::ok) {
+        if let Some((end, traffic)) = fed(&line) {
+            if end {
+                ended.push(traffic.connection.clone());
+            }
+            open.push(traffic);
+        }
+        if line != "." {
+            continue;
+        }
+        let now = Local::now().timestamp();
+        if first && !open.is_empty() {
+            let listed: HashSet<&String> = open.iter().map(|t| &t.connection).collect();
+            counter.before.retain(|k, _| listed.contains(k));
+            first = false;
+        }
+        counter.add(c, std::mem::take(&mut open), now);
+        for connection in ended.drain(..) {
+            counter.before.remove(&connection);
+        }
+        if written.is_none_or(|at| at.elapsed() >= WRITE_EVERY) {
+            counter.write(c, now);
+            std::fs::write(watching(), "").ok();
+            written = Some(Instant::now());
+        }
+    }
+    counter.write(c, Local::now().timestamp());
+}
+
+fn count_traffic(c: &Connection, now: i64) {
+    if is_watched() {
+        return;
+    }
+    let mut counter = Counter::resume(c, Source::Nettop);
+    counter.read(c, now);
+    counter.write(c, now);
+}
+
 pub(crate) fn net_value(c: &Connection) -> Value {
     use serde_json::json;
     let now = Local::now().timestamp();
-    let nettop_out = std::process::Command::new("nettop")
-        .args([
-            "-P",
-            "-n",
-            "-L",
-            "1",
-            "-m",
-            "tcp",
-            "-J",
-            "bytes_in,bytes_out",
-        ])
-        .output()
-        .ok();
     let tx = rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)
         .expect("begin transaction");
     tx.execute(
@@ -185,55 +477,10 @@ pub(crate) fn net_value(c: &Connection) -> Value {
         [],
     )
     .ok();
-    if let Some(o) = nettop_out {
-        for l in String::from_utf8_lossy(&o.stdout).lines().skip(1) {
-            let f: Vec<&str> = l.split(',').collect();
-            if f.len() < 3 {
-                continue;
-            }
-            let (Ok(bi), Ok(bo)) = (f[1].parse::<i64>(), f[2].parse::<i64>()) else {
-                continue;
-            };
-            let prev: Option<(i64, i64)> = tx
-                .query_row("SELECT bin, bout FROM netprev WHERE k=?", [f[0]], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })
-                .ok();
-            let (di, dout) = match prev {
-                Some((pi, po)) if bi >= pi && bo >= po => (bi - pi, bo - po),
-                Some(_) => (bi, bo),
-                None => (0, 0),
-            };
-            if di + dout > 0 {
-                let pid = f[0].rsplit_once('.').map_or("0", |x| x.1);
-                let label = pid_label(&tx, pid, &proc_name(f[0]));
-                tx.execute(
-                    "INSERT INTO net VALUES(?,?,?,?)",
-                    params![now, label, di, dout],
-                )
-                .expect("write to database");
-                tx.execute(
-                    "INSERT INTO netday VALUES(date(?, 'unixepoch', 'localtime'), ?, ?, ?)
-                     ON CONFLICT(day, proc) DO UPDATE SET din = din + excluded.din, dout = dout + excluded.dout",
-                    params![now, label, di, dout],
-                )
-                .expect("write to database");
-            }
-            tx.execute(
-                "INSERT OR REPLACE INTO netprev VALUES(?,?,?)",
-                params![f[0], bi, bo],
-            )
-            .expect("write to database");
-        }
-    }
     tx.execute("DELETE FROM net WHERE ts<?", [now - 8 * 86400])
         .ok();
-    tx.execute(
-        "DELETE FROM netprev WHERE rowid IN (SELECT rowid FROM netprev ORDER BY rowid DESC LIMIT -1 OFFSET 500)",
-        [],
-    )
-    .ok();
     tx.commit().expect("commit transaction");
+    count_traffic(c, now);
     let mut conns: Vec<Conn> = vec![];
     if let Ok(o) = std::process::Command::new("lsof")
         .args(["-iTCP", "-sTCP:ESTABLISHED,SYN_SENT", "-nP", "-FpcnT"])
@@ -358,6 +605,7 @@ pub(crate) fn net_value(c: &Connection) -> Value {
                     String::from_utf8_lossy(&o.stdout)
                         .split("domain name pointer ")
                         .nth(1)
+                        .and_then(|s| s.lines().next())
                         .map(|s| s.trim().trim_end_matches('.').to_string())
                 })
                 .unwrap_or_default();
@@ -374,6 +622,7 @@ pub(crate) fn net_value(c: &Connection) -> Value {
     };
     for conn in &conns {
         let host = name_of(&conn.ip);
+        conns::name(c, &conn.ip, &host);
         let contact = Contact {
             who: &conn.process,
             host: &host,
@@ -385,6 +634,10 @@ pub(crate) fn net_value(c: &Connection) -> Value {
         };
         outside::save(c, &contact);
     }
+    for ip in conns::unnamed(c, 6) {
+        conns::name(c, &ip, &name_of(&ip));
+    }
+    conns::prune(c, now);
     outside::read_reports(c);
     let reached = outside::recent_hosts(c, now - 86400);
     let mut st = c
@@ -422,5 +675,34 @@ pub(crate) fn net_value(c: &Connection) -> Value {
             -(p["in"].as_i64().unwrap_or(0) + p["out"].as_i64().unwrap_or(0)),
         )
     });
-    json!({"procs": procs.into_iter().take(12).collect::<Vec<_>>(), "since": now - 86400})
+    json!({"procs": procs, "since": now - 86400})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_local_addresses_are_private() {
+        for ip in [
+            "127.0.0.1",
+            "192.168.1.4",
+            "172.20.0.2",
+            "100.101.5.6",
+            "::1",
+            "fe80::1",
+            "fd7a::1",
+        ] {
+            assert!(is_private(ip), "{ip} stays on the local network");
+        }
+        for ip in [
+            "100.20.5.6",
+            "100.200.5.6",
+            "172.217.1.1",
+            "8.8.8.8",
+            "2607:6bc0::10",
+        ] {
+            assert!(!is_private(ip), "{ip} is on the internet");
+        }
+    }
 }

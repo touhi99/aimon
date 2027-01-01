@@ -1,12 +1,17 @@
 use crate::db::{data_dir, home};
+use crate::mask::mask;
 use chrono::{DateTime, Local};
 use rusqlite::{params, Connection, OpenFlags};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+const FULL_CHARS: usize = 4000;
+const ARG_CHARS: usize = 140;
+pub(crate) const COMMAND_TOOLS: [&str; 2] = ["Bash", "run_command"];
 
 pub(crate) fn scan_inbox(c: &Connection) {
     let dir = data_dir().join("inbox");
@@ -212,34 +217,49 @@ pub(crate) fn repo_name(cwd: &str) -> String {
     last(Path::new(cwd))
 }
 
-pub(crate) fn scan(c: &mut Connection) -> (usize, usize) {
-    let aliases = load_aliases();
-    let root = home().join(".claude/projects");
-    let mut files = vec![];
-    if let Ok(dirs) = fs::read_dir(&root) {
-        for d in dirs.flatten() {
-            if let Ok(fs_) = fs::read_dir(d.path()) {
-                for f in fs_.flatten() {
-                    if f.path().extension().is_some_and(|e| e == "jsonl") {
-                        files.push(f.path());
-                    }
-                }
+pub(crate) fn jsonl_under(dir: &Path) -> Vec<PathBuf> {
+    let mut found = vec![];
+    let mut seen = HashSet::new();
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let is_new = fs::canonicalize(&folder).is_ok_and(|real| seen.insert(real));
+        if !is_new {
+            continue;
+        }
+        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|e| e == "jsonl") {
+                found.push(path);
             }
         }
     }
-    let tx = c
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .expect("begin transaction");
+    found
+}
+
+fn read_up_to(c: &Connection, key: &str) -> u64 {
+    c.query_row("SELECT off FROM files WHERE path=?", [key], |r| {
+        r.get::<_, i64>(0)
+    })
+    .map_or(0, |v| u64::try_from(v).unwrap_or(0))
+}
+
+pub(crate) fn scan(c: &mut Connection) -> (usize, usize) {
+    let aliases = load_aliases();
+    let files = jsonl_under(&home().join(".claude/projects"));
     let (mut nfiles, mut ncalls) = (0, 0);
     let mut project_cache: HashMap<String, String> = HashMap::new();
     for p in files {
         let key = p.to_string_lossy().to_string();
         let len = fs::metadata(&p).map_or(0, |m| m.len());
-        let off: u64 = tx
-            .query_row("SELECT off FROM files WHERE path=?", [&key], |r| {
-                r.get::<_, i64>(0)
-            })
-            .map_or(0, |v| u64::try_from(v).unwrap_or(0));
+        if len <= read_up_to(c, &key) {
+            continue;
+        }
+        let tx = c
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .expect("begin transaction");
+        let off = read_up_to(&tx, &key);
         if len <= off {
             continue;
         }
@@ -261,10 +281,11 @@ pub(crate) fn scan(c: &mut Connection) -> (usize, usize) {
                 break;
             }
             pos += n as u64;
-            let has_tools = (line.contains("\"tool_use\"") || line.contains("\"is_error\":true"))
+            let has_tools = (line.contains("\"tool_use\"") || line.contains("\"tool_result\""))
                 && !line.contains("api-request-blob");
+            let may_be_prompt = line.contains("\"type\":\"user\"");
             let has_usage = line.contains("\"usage\"");
-            if !has_tools && !has_usage {
+            if !has_tools && !has_usage && !may_be_prompt {
                 continue;
             }
             let Ok(d) = serde_json::from_str::<Value>(&line) else {
@@ -275,6 +296,9 @@ pub(crate) fn scan(c: &mut Connection) -> (usize, usize) {
                 .entry(cwd.to_string())
                 .or_insert_with(|| project_for(cwd, &aliases))
                 .clone();
+            if may_be_prompt {
+                note_prompt(&tx, &d, &project);
+            }
             if has_tools {
                 note_tools_value(&tx, &d, &project);
             }
@@ -320,11 +344,12 @@ pub(crate) fn scan(c: &mut Connection) -> (usize, usize) {
             params![key, i64::try_from(pos).unwrap_or(i64::MAX)],
         )
         .expect("write to database");
+        tx.commit().expect("commit transaction");
     }
-    let (af, ac) = scan_antigravity(&tx, &aliases);
+    let (af, ac) = scan_antigravity(c, &aliases);
     nfiles += af;
     ncalls += ac;
-    tx.commit().expect("commit transaction");
+    crate::conns::prune(c, Local::now().timestamp());
     (nfiles, ncalls)
 }
 
@@ -458,7 +483,7 @@ fn load_agy_workspaces(app_dir: &Path) -> HashMap<String, String> {
     map
 }
 
-fn agy_tool_arg(input: &Value) -> String {
+fn agy_tool_text(input: &Value) -> String {
     let pick = [
         "CommandLine",
         "Path",
@@ -487,15 +512,7 @@ fn agy_tool_arg(input: &Value) -> String {
             .and_then(|o| o.values().find_map(Value::as_str))
     });
     let raw = pick.unwrap_or("");
-    let unquoted = serde_json::from_str::<String>(raw).unwrap_or_else(|_| raw.to_string());
-    unquoted
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("")
-        .chars()
-        .take(140)
-        .collect()
+    serde_json::from_str::<String>(raw).unwrap_or_else(|_| raw.to_string())
 }
 
 fn agy_error_detail(content: &str) -> String {
@@ -572,14 +589,16 @@ fn scan_antigravity_line(
                         Some(r) => r.replacen("__", ":", 1),
                         None => name.to_string(),
                     };
-                    let arg = tc.get("args").map_or_default(agy_tool_arg);
+                    let text = mask(&tc.get("args").map_or_default(agy_tool_text));
+                    let arg = first_line(&text);
+                    let full = full_text(&tool, &text);
                     let tool_id = format!(
                         "agy:{sess}:{}",
                         step_index + 1 + i64::try_from(idx).unwrap_or(0)
                     );
                     tx.execute(
-                        "INSERT INTO tools(id, ts, sess, project, tool, arg) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET arg=excluded.arg, project=excluded.project",
-                        params![tool_id, ts, sess, project, tool, arg],
+                        "INSERT INTO tools(id, ts, sess, project, tool, arg, full) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET arg=excluded.arg, project=excluded.project, full=excluded.full",
+                        params![tool_id, ts, sess, project, tool, arg, full],
                     )
                     .expect("write to database");
                 }
@@ -628,8 +647,12 @@ fn scan_antigravity_line(
             let exit_code = d.get("exit_code").and_then(Value::as_i64);
             let status = d.get("status").and_then(Value::as_str).unwrap_or("");
             let content = d.get("content").and_then(Value::as_str).unwrap_or("");
-            if let Some(msg) = agy_fail_msg(exit_code, status, content) {
-                let tool_id = format!("agy:{sess}:{step_index}");
+            let tool_id = format!("agy:{sess}:{step_index}");
+            if status != "RUNNING" {
+                tx.execute("UPDATE tools SET done=? WHERE id=?", params![ts, tool_id])
+                    .expect("write to database");
+            }
+            if let Some(msg) = agy_fail_msg(exit_code, status, &mask(content)) {
                 tx.execute(
                     "UPDATE tools SET err=1, msg=? WHERE id=?",
                     params![msg, tool_id],
@@ -642,20 +665,19 @@ fn scan_antigravity_line(
     }
 }
 
-fn scan_antigravity(
-    tx: &rusqlite::Transaction<'_>,
-    aliases: &HashMap<String, String>,
-) -> (usize, usize) {
+fn scan_antigravity(c: &mut Connection, aliases: &HashMap<String, String>) -> (usize, usize) {
     let mut ws_cache: HashMap<PathBuf, HashMap<String, String>> = HashMap::new();
     let (mut nfiles, mut ncalls) = (0, 0);
     for (sess, app_dir, p) in agy_transcripts() {
         let key = p.to_string_lossy().to_string();
         let len = fs::metadata(&p).map_or(0, |m| m.len());
-        let off: u64 = tx
-            .query_row("SELECT off FROM files WHERE path=?", [&key], |r| {
-                r.get::<_, i64>(0)
-            })
-            .map_or(0, |v| u64::try_from(v).unwrap_or(0));
+        if len <= read_up_to(c, &key) {
+            continue;
+        }
+        let tx = c
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .expect("begin transaction");
+        let off = read_up_to(&tx, &key);
         if len <= off {
             continue;
         }
@@ -679,13 +701,14 @@ fn scan_antigravity(
                 break;
             }
             pos += n as u64;
-            ncalls += scan_antigravity_line(tx, &sess, &project, &line);
+            ncalls += scan_antigravity_line(&tx, &sess, &project, &line);
         }
         tx.execute(
             "INSERT OR REPLACE INTO files VALUES(?,?)",
             params![key, i64::try_from(pos).unwrap_or(i64::MAX)],
         )
         .expect("write to database");
+        tx.commit().expect("commit transaction");
     }
     (nfiles, ncalls)
 }
@@ -705,6 +728,53 @@ pub(crate) fn load_aliases() -> HashMap<String, String> {
         }
     }
     m
+}
+
+fn note_prompt(tx: &rusqlite::Transaction<'_>, d: &Value, project: &str) {
+    if !crate::pace::is_prompt(d) || d["isSidechain"] == true || d["isMeta"] == true {
+        return;
+    }
+    let content = &d["message"]["content"];
+    let text = match content {
+        Value::String(t) => t.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|p| p["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => return,
+    };
+    let text = text.trim();
+    if text.is_empty()
+        || [
+            "<",
+            "[SYSTEM NOTIFICATION",
+            "This session is being continued",
+            "[Request interrupted by user",
+        ]
+        .iter()
+        .any(|start| text.starts_with(start))
+    {
+        return;
+    }
+    tx.execute(
+        "INSERT OR IGNORE INTO prompts VALUES(?, ?, ?, ?, ?)",
+        params![
+            d["uuid"].as_str().unwrap_or(""),
+            stamp(d),
+            d["sessionId"].as_str().unwrap_or(""),
+            project,
+            mask(text).chars().take(FULL_CHARS).collect::<String>()
+        ],
+    )
+    .expect("write to database");
+}
+
+fn stamp(d: &Value) -> i64 {
+    d["timestamp"]
+        .as_str()
+        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        .map_or(0, |t| t.timestamp())
 }
 
 fn note_tools_value(tx: &rusqlite::Transaction<'_>, d: &Value, project: &str) {
@@ -730,13 +800,18 @@ fn note_tools_value(tx: &rusqlite::Transaction<'_>, d: &Value, project: &str) {
                     Some(r) => r.replacen("__", ":", 1),
                     None => name.to_string(),
                 };
-                let arg = b.get("input").map_or_default(tool_arg);
-                tx.execute("INSERT INTO tools(id, ts, sess, project, tool, arg) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET arg=excluded.arg, project=excluded.project", params![id, ts, sess, project, tool, arg]).expect("write to database");
+                let text = mask(b.get("input").map_or("", tool_input));
+                let arg = first_line(&text);
+                let full = full_text(&tool, &text);
+                tx.execute("INSERT INTO tools(id, ts, sess, project, tool, arg, full) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET arg=excluded.arg, project=excluded.project, full=excluded.full", params![id, ts, sess, project, tool, arg, full]).expect("write to database");
             }
-            Some("tool_result")
-                if b.get("is_error").and_then(serde_json::Value::as_bool) == Some(true) =>
-            {
+            Some("tool_result") => {
                 if let Some(id) = b.get("tool_use_id").and_then(|v| v.as_str()) {
+                    tx.execute("UPDATE tools SET done=? WHERE id=?", params![ts, id])
+                        .expect("write to database");
+                    if b["is_error"] != true {
+                        continue;
+                    }
                     let text = match b.get("content") {
                         Some(Value::String(t)) => t.clone(),
                         Some(Value::Array(a)) => a
@@ -756,7 +831,7 @@ fn note_tools_value(tx: &rusqlite::Transaction<'_>, d: &Value, project: &str) {
                     } else {
                         first.to_string()
                     };
-                    let msg: String = joined.chars().take(160).collect();
+                    let msg: String = mask(&joined).chars().take(160).collect();
                     tx.execute("UPDATE tools SET err=1, msg=? WHERE id=?", params![msg, id])
                         .expect("write to database");
                 }
@@ -766,7 +841,12 @@ fn note_tools_value(tx: &rusqlite::Transaction<'_>, d: &Value, project: &str) {
     }
 }
 
-pub(crate) fn tool_arg(input: &Value) -> String {
+fn full_text(tool: &str, text: &str) -> Option<String> {
+    (COMMAND_TOOLS.contains(&tool) || tool == "WebFetch")
+        .then(|| text.chars().take(FULL_CHARS).collect())
+}
+
+fn tool_input(input: &Value) -> &str {
     let pick = [
         "command",
         "file_path",
@@ -785,12 +865,15 @@ pub(crate) fn tool_arg(input: &Value) -> String {
             .and_then(|o| o.values().find_map(|v| v.as_str()))
     });
     pick.unwrap_or("")
-        .lines()
+}
+
+fn first_line(text: &str) -> String {
+    text.lines()
         .map(str::trim)
         .find(|l| !l.is_empty())
         .unwrap_or("")
         .chars()
-        .take(140)
+        .take(ARG_CHARS)
         .collect()
 }
 
@@ -837,7 +920,7 @@ mod tests {
             "CommandLine": "\"ls -la /Users/alice/coding\"",
             "WaitMsBeforeAsync": "5000"
         });
-        assert_eq!(agy_tool_arg(&args), "ls -la /Users/alice/coding");
+        assert_eq!(agy_tool_text(&args), "ls -la /Users/alice/coding");
     }
 
     #[test]
@@ -865,7 +948,7 @@ mod tests {
                 inp INTEGER, out INTEGER, cread INTEGER, cw5 INTEGER, cw1 INTEGER, session TEXT,
                 kind TEXT, cost_override REAL);
              CREATE TABLE tools(id TEXT PRIMARY KEY, ts INTEGER, sess TEXT, project TEXT, tool TEXT,
-                err INTEGER DEFAULT 0, arg TEXT, msg TEXT);",
+                err INTEGER DEFAULT 0, arg TEXT, msg TEXT, full TEXT, done INTEGER);",
         )
         .unwrap();
         let tx = c.transaction().unwrap();
